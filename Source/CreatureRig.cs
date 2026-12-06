@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Xenobiology
 {
-    public enum CreatureState { Idle, Wander, Alert, Flee, Approach, Follow, Sleep, Takeoff, Glide, Landing, Attack, Burrow, Underground, Emerge, Dive, Screech, Roar, Throw, Leap, Burst, Spent }
+    public enum CreatureState { Idle, Wander, Alert, Flee, Approach, Follow, Sleep, Takeoff, Glide, Landing, Attack, Burrow, Underground, Emerge, Dive, Screech, Roar, Throw, Leap, Burst, Spent, Grab, Hold }
 
     public interface ICreatureRig
     {
@@ -354,6 +354,61 @@ namespace Xenobiology
     }
 
     /// <summary>Wraps a hand-made model and drives its legacy Animation clips by state.</summary>
+    /// <summary>MODEL translucent = a: swaps a model's opaque materials for KSP/Alpha/Translucent at opacity a. Where the
+    /// source material has a glow texture (KSP/Emissive/Diffuse _Emissive), an additive pass with that texture is drawn on
+    /// top, so photophores and veins still shine through the see-through body. Materials are shared per source material.</summary>
+    public static class XenoTranslucency
+    {
+        static Shader trans, add;
+        static readonly Dictionary<string, Material[]> cache = new Dictionary<string, Material[]>();
+
+        public static void Apply(GameObject m, float alpha)
+        {
+            if (trans == null) trans = Shader.Find("KSP/Alpha/Translucent") ?? Shader.Find("Legacy Shaders/Transparent/Diffuse") ?? Shader.Find("Transparent/Diffuse");
+            if (add == null) add = Shader.Find("KSP/Particles/Additive") ?? Shader.Find("Legacy Shaders/Particles/Additive") ?? Shader.Find("Particles/Additive");
+            if (trans == null) { XenoLog.Warn("translucent: no transparent shader found"); return; }
+            foreach (Renderer r in m.GetComponentsInChildren<Renderer>(true))
+            {
+                var src = r.sharedMaterials;
+                if (src == null || src.Length == 0) continue;
+                // one body material per submesh (same order), then the glow passes: extra materials past the submesh
+                // count draw the last submesh again, which for these one-submesh models is the whole body
+                var outM = new List<Material>(); var glows = new List<Material>();
+                foreach (var s in src)
+                {
+                    var x = s == null ? null : Get(s, alpha);
+                    outM.Add(x == null ? s : x[0]);
+                    if (x != null && x.Length > 1) glows.Add(x[1]);
+                }
+                outM.AddRange(glows);
+                r.sharedMaterials = outM.ToArray();
+            }
+        }
+
+        static Material[] Get(Material s, float alpha)
+        {
+            string key = s.name + "|" + s.GetInstanceID() + "|" + alpha.ToString("0.00");
+            Material[] got;
+            if (cache.TryGetValue(key, out got)) return got;
+            var body = new Material(trans) { name = s.name + "_translucent" };
+            if (s.mainTexture != null) body.mainTexture = s.mainTexture;
+            Color c = s.HasProperty("_Color") ? s.GetColor("_Color") : Color.white; c.a = alpha;
+            if (body.HasProperty("_Color")) body.SetColor("_Color", c);
+            Texture glow = s.HasProperty("_Emissive") ? s.GetTexture("_Emissive") : null;
+            if (glow != null && add != null)
+            {
+                var g = new Material(add) { name = s.name + "_glowpass" };
+                g.mainTexture = glow;
+                Color gc = s.HasProperty("_EmissiveColor") ? s.GetColor("_EmissiveColor") : Color.white;
+                if (g.HasProperty("_TintColor")) g.SetColor("_TintColor", new Color(gc.r, gc.g, gc.b, 0.5f));
+                got = new[] { body, g };
+            }
+            else got = new[] { body };
+            cache[key] = got;
+            return got;
+        }
+    }
+
     public class ModelRig : MonoBehaviour, ICreatureRig
     {
         ModelInfo info;
@@ -386,6 +441,7 @@ namespace Xenobiology
                 b.Expand(b.size.magnitude * 0.6f);
                 smr.localBounds = b;
             }
+            if (info.translucent > 0f) XenoTranslucency.Apply(m, Mathf.Clamp01(info.translucent));
             var rig = root.AddComponent<ModelRig>();
             rig.info = info;
             rig.anims = m.GetComponentsInChildren<Animation>(true);
@@ -394,8 +450,29 @@ namespace Xenobiology
         }
 
         CreatureState lastState;
+        bool spitting;
 
-        static bool OneShot(CreatureState s) { return s == CreatureState.Takeoff || s == CreatureState.Landing || s == CreatureState.Attack || s == CreatureState.Burrow || s == CreatureState.Emerge || s == CreatureState.Roar || s == CreatureState.Throw || s == CreatureState.Burst; }
+        /// <summary>Plays dieAnim once and holds its last frame. False when the model has no such clip, and the
+        /// caller falls back to freezing the pose and rolling the body over.</summary>
+        public bool PlayDeath()
+        {
+            if (info == null || string.IsNullOrEmpty(info.dieAnim) || anims == null) return false;
+            bool any = false;
+            foreach (Animation a in anims)
+            {
+                AnimationState st = a[info.dieAnim];
+                if (st == null) { a.Stop(); continue; }
+                st.wrapMode = WrapMode.ClampForever;
+                st.speed = st.length / Mathf.Max(0.1f, info.dieTime);
+                st.time = 0f;
+                a.CrossFade(info.dieAnim, 0.15f);
+                any = true;
+            }
+            current = info.dieAnim;
+            return any;
+        }
+
+        static bool OneShot(CreatureState s) { return s == CreatureState.Takeoff || s == CreatureState.Landing || s == CreatureState.Attack || s == CreatureState.Burrow || s == CreatureState.Emerge || s == CreatureState.Roar || s == CreatureState.Throw || s == CreatureState.Burst || s == CreatureState.Grab; }
 
         public void Animate(float dt, float speed, CreatureState state, bool airborne, float actionDuration)
         {
@@ -418,6 +495,8 @@ namespace Xenobiology
                 case CreatureState.Leap: want = info.leapAnim ?? info.fleeAnim ?? info.moveAnim; break;
                 case CreatureState.Burst: want = info.burstAnim ?? info.alertAnim; break;
                 case CreatureState.Spent: want = info.idleAnim; break;
+                case CreatureState.Grab: want = info.grabAnim ?? info.attackAnim ?? info.alertAnim; break;
+                case CreatureState.Hold: want = info.holdAnim ?? info.alertAnim; break;
                 case CreatureState.Flee: want = airborne ? info.glideAnim : (aspeed > 0.3f ? info.fleeAnim : info.alertAnim); break;
                 case CreatureState.Alert: want = airborne ? info.glideAnim : info.alertAnim; break;
                 default: want = airborne ? info.glideAnim : (aspeed > 0.3f ? info.moveAnim : info.idleAnim); break;
@@ -427,8 +506,12 @@ namespace Xenobiology
             if (ctrl != null)
             {
                 // flyers flap while climbing or fleeing, and glide otherwise
-                if (airborne && want == info.glideAnim && !string.IsNullOrEmpty(info.flapAnim) && (ctrl.vSpeed > 0.4f || state == CreatureState.Flee || state == CreatureState.Alert))
+                if (airborne && want == info.glideAnim && !string.IsNullOrEmpty(info.flapAnim) && (ctrl.vSpeed > 0.4f || state == CreatureState.Flee || state == CreatureState.Alert)
+                    && (!ctrl.EnergyFlight || ctrl.FlapPulse > 0f))         // a zoom climb out of a dive is momentum, not flapping
                     want = info.flapAnim;
+                // folded into a dive or stoop
+                if (airborne && state == CreatureState.Glide && ctrl.Diving && !string.IsNullOrEmpty(info.diveAnim) && ctrl.FlapPulse <= 0f)
+                    want = info.diveAnim;
                 // swimmers paddle at the surface instead of walking or running
                 if (ctrl.Swimming && !string.IsNullOrEmpty(info.swimAnim) && (want == info.moveAnim || want == info.fleeAnim || want == info.idleAnim || want == info.alertAnim))
                 {
@@ -436,8 +519,27 @@ namespace Xenobiology
                     want = aspeed > 0.3f ? info.swimAnim : info.floatAnim;
                 }
             }
+            // a behaviour that picks its own clip (a dragon breathing fire, flapping hard, stooping)
+            if (ctrl != null && !string.IsNullOrEmpty(ctrl.AnimOverride) && !OneShot(state)) want = ctrl.AnimOverride;
             bool restart = OneShot(state) && state != lastState;
             lastState = state;
+            // a flyer spitting spores on the wing: throwAnim plays once over the air wind-up (CreatureCombat.cs)
+            float spit = ctrl != null && airborne ? ctrl.AirSpitProgress : -1f;
+            if (spit >= 0f && !string.IsNullOrEmpty(info.throwAnim) && anims != null)
+            {
+                bool start = !spitting; spitting = true;
+                foreach (Animation a in anims)
+                {
+                    AnimationState st = a[info.throwAnim];
+                    if (st == null) continue;
+                    st.wrapMode = WrapMode.ClampForever;
+                    st.speed = st.length / Mathf.Max(0.1f, ctrl.def.spores.airWindup);
+                    if (start) { a.Stop(info.throwAnim); st.time = 0f; a.CrossFade(info.throwAnim, 0.1f); }
+                }
+                current = info.throwAnim;
+                return;
+            }
+            spitting = false;
             if (string.IsNullOrEmpty(want) || anims == null) { current = want; return; }
             foreach (Animation a in anims)
             {

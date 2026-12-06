@@ -34,6 +34,8 @@ namespace Xenobiology
             {
                 Part p = v.parts[i];
                 var eva = p.FindModuleImplementing<KerbalEVA>();
+                // a glowcap lantern carried in the kerbal's inventory: its glow hides the lamps from light-hunters
+                if (eva != null && XenoTrade.Has(XenoTrade.Inventory(p), g => g.utility == "lantern")) { on = false; break; }
                 if (eva != null && eva.lampOn) { on = true; break; }
                 var lights = p.FindModulesImplementing<ModuleLight>();
                 for (int j = 0; j < lights.Count; j++) if (lights[j].isOn) { on = true; break; }
@@ -49,11 +51,19 @@ namespace Xenobiology
         }
 
         /// <returns>true while the creature is hunting a light (normal AI is skipped)</returns>
+        /// <summary>Make this creature go for a vessel for a while (e.g. wardens defending a treasury).</summary>
+        public void Provoke(Vessel v, float seconds)
+        {
+            if (v == null) return;
+            provoker = v; provokedTimer = Mathf.Max(provokedTimer, seconds);
+            if (state == CreatureState.Sleep) Enter(CreatureState.Alert);
+        }
+
         bool ThinkProvoked(float dt)
         {
             var L = def.light;
             Vector3d me = WorldPos;
-            if (InDarkness())
+            if (L != null && InDarkness())
             {
                 Vessel best = null; double bd = L.range;
                 foreach (Vessel v in FlightGlobals.VesselsLoaded)
@@ -76,13 +86,20 @@ namespace Xenobiology
             if (provokedTimer > 0f) provokedTimer -= dt;
             if (!Provoked) { if (provoker != null) { provoker = null; Enter(CreatureState.Wander); stateTimer = Rand(4f, 8f); } return false; }
 
+            if (IsFlyer && def.flight != null && def.spores != null) { AirHarass(dt); return true; }   // spore flyers circle and spit (CreatureColossus.cs)
+            if (def.grab != null && TryGrab(provoker)) return true;                                    // claws first, if it is in reach
             double dist = (provoker.GetWorldPos3D() - me).magnitude;
             double brg = Geo.Bearing(body, lat, lon, provoker.latitude, provoker.longitude);
             chaseAlt = provoker.altitude;
-            targetHeading = brg;
-            targetSpeed = L.chaseSpeed > 0 ? L.chaseSpeed : def.fleeSpeed;
+            // pack chase: each creature comes in on its own flank, closing to a direct line only near the target,
+            // so a swarm fans out and surrounds instead of queueing in single file behind the first one
+            double reach = def.attack != null ? def.attack.range : Math.Max(3.0, def.size);
+            double gapF = dist - XenoCombat.VesselRadius(provoker) - reach * 1.5;
+            float spread = Mathf.Clamp01((float)(gapF / (reach * 6.0 + 25.0)));
+            targetHeading = brg + FlankSide * 60f * spread;
+            targetSpeed = L != null && L.chaseSpeed > 0 ? L.chaseSpeed : def.fleeSpeed;
             state = CreatureState.Approach;
-            if (def.attack != null && dist < def.attack.range * 0.9) { targetSpeed = 0.5f; StartAttack(); }
+            if (def.attack != null && dist - XenoCombat.VesselRadius(provoker) < def.attack.range * 0.9) { targetSpeed = 0.5f; StartAttack(); }
             if (def.roar != null && roarCooldown <= 0f && dist < def.roar.range) { roarCooldown = def.roar.cooldown; Enter(CreatureState.Roar, def.roar.duration); }
             return true;
         }

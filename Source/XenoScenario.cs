@@ -23,6 +23,8 @@ namespace Xenobiology
         public double lat, lon, heading;
         public bool discovered;
         public string surveyedBy = "";   // kerbal who first surveyed the inside (empty = not yet)
+        public int goldTaken, silverTaken;     // HOARD: coins carried off so far (CreatureDragon.cs)
+        public double lastLootUT;
     }
 
     public class FossilRecord
@@ -37,7 +39,7 @@ namespace Xenobiology
     /// Save-game state: what has been discovered, and derived reveal state of the trees of life.
     /// </summary>
     [KSPScenario(ScenarioCreationOptions.AddToAllGames, GameScenes.FLIGHT, GameScenes.SPACECENTER, GameScenes.TRACKSTATION, GameScenes.EDITOR)]
-    public class XenoScenario : ScenarioModule
+    public partial class XenoScenario : ScenarioModule
     {
         public static XenoScenario Instance { get; private set; }
 
@@ -107,12 +109,15 @@ namespace Xenobiology
                 n.TryGetValue("lat", ref r.lat); n.TryGetValue("lon", ref r.lon); n.TryGetValue("heading", ref r.heading);
                 n.TryGetValue("discovered", ref r.discovered);
                 r.surveyedBy = n.GetValue("surveyedBy") ?? "";
+                n.TryGetValue("goldTaken", ref r.goldTaken); n.TryGetValue("silverTaken", ref r.silverTaken); n.TryGetValue("lastLootUT", ref r.lastLootUT);
                 Lairs[r.id] = r;
             }
             foreach (string s in node.GetValues("site")) StudiedSites.Add(s);
             foreach (string s in node.GetValues("announced")) announced.Add(s);
             foreach (string s in node.GetValues("analysed")) Analysed.Add(s);
+            LoadCombat(node);
             Recompute(false);
+            LoadRecords(node);   // after Recompute: the backfill reads what is already announced
         }
 
         public override void OnSave(ConfigNode node)
@@ -140,10 +145,13 @@ namespace Xenobiology
                 n.AddValue("id", r.id); n.AddValue("lat", r.lat); n.AddValue("lon", r.lon); n.AddValue("heading", r.heading);
                 n.AddValue("discovered", r.discovered);
                 if (!string.IsNullOrEmpty(r.surveyedBy)) n.AddValue("surveyedBy", r.surveyedBy);
+                if (r.goldTaken > 0 || r.silverTaken > 0) { n.AddValue("goldTaken", r.goldTaken); n.AddValue("silverTaken", r.silverTaken); n.AddValue("lastLootUT", r.lastLootUT); }
             }
             foreach (string s in StudiedSites) node.AddValue("site", s);
             foreach (string s in announced) node.AddValue("announced", s);
             foreach (string s in Analysed) node.AddValue("analysed", s);
+            SaveCombat(node);
+            SaveRecords(node);
         }
 
         // ------------------------------------------------------------------ discovery API
@@ -155,15 +163,17 @@ namespace Xenobiology
 
         /// <summary>A lab analysis of a specimen or fossil sample: +1 evidence for its lineage.</summary>
         /// <returns>true the first time this species / fossil type is analysed.</returns>
-        public bool RecordAnalysis(string key)
+        public bool RecordAnalysis(string key, IEnumerable<ProtoCrewMember> scientists = null)
         {
             if (string.IsNullOrEmpty(key) || !Analysed.Add(key)) return false;
+            OnAnalysed(key, scientists);
             Recompute(true);
             return true;
         }
 
         /// <returns>true if this was a brand-new species.</returns>
-        public bool RecordObservation(LifeformDef l, string observer, string biome)
+        /// <param name="crew">kerbals to credit; null = the kerbal named by observer (or the active vessel's crew)</param>
+        public bool RecordObservation(LifeformDef l, string observer, string biome, IEnumerable<ProtoCrewMember> crew = null)
         {
             SpeciesRecord r;
             bool isNew = false;
@@ -177,6 +187,7 @@ namespace Xenobiology
                     "\nFirst observed by " + observer + " on " + l.body + (string.IsNullOrEmpty(biome) ? "" : " (" + biome + ")") + ".\n\n" + l.description);
             }
             r.observations++;
+            OnObserved(l, isNew, observer, crew);
             Recompute(true);
             return isNew;
         }
@@ -196,6 +207,7 @@ namespace Xenobiology
                     "\nStudied by " + scientist + " on " + f.body + ".\n\n" + f.description);
             }
             r.studies++;
+            OnFossilStudied(f, isNew, scientist);
             Recompute(true);
             return isNew;
         }
@@ -247,17 +259,19 @@ namespace Xenobiology
             foreach (var c in XenoDatabase.Clades.Values)
             {
                 int score = 0;
-                foreach (var s in XenoDatabase.AllSpeciesUnder(c)) { if (Species.ContainsKey(s.name)) score++; if (Analysed.Contains("species:" + s.name)) score++; }
+                foreach (var s in XenoDatabase.AllSpeciesUnder(c)) { if (Species.ContainsKey(s.name)) score++; if (Analysed.Contains("species:" + s.name)) score++; score += ZooScenario.Evidence(s.name); }
                 foreach (var m in XenoDatabase.AllMicrobesUnder(c)) score += MicrobeBridge.Evidence(m);
                 score += FossilEvidenceFor(c.name);
                 foreach (var d in Descendants(c)) score += FossilEvidenceFor(d.name);
+                score += XenoLanguages.EvidenceFor(c.name);    // deciphered language stages
+                score += XenoTrade.EvidenceFor(c.name);        // lab-analysed artifacts
                 cladeScore[c.name] = score;
                 RevealState st = score <= 0 ? RevealState.Hidden : (score >= Math.Max(1, c.revealThreshold) ? RevealState.Revealed : RevealState.Hinted);
                 cladeState[c.name] = st;
             }
             foreach (var p in XenoDatabase.Panspermia.Values)
             {
-                int score = FossilEvidenceFor(p.name);
+                int score = FossilEvidenceFor(p.name) + XenoLanguages.EvidenceFor(p.name) + XenoTrade.EvidenceFor(p.name);
                 if (CladeState(p.source) == RevealState.Revealed) score++;
                 if (p.targetCladeDef != null && CladeState(p.targetCladeDef) == RevealState.Revealed) score++;
                 foreach (string mn in p.microbeEvidence) if (MicrobeBridge.IsDiscovered(mn)) score++;
@@ -269,15 +283,21 @@ namespace Xenobiology
             {
                 foreach (var c in XenoDatabase.Clades.Values)
                     if (cladeState[c.name] == RevealState.Revealed && announced.Add("clade:" + c.name))
+                    {
+                        OnRevealed(XenoAchievement.Clade, c.name, XenoDatabase.Biospheres[c.biosphere].body);
                         Announce("Lineage resolved: " + c.displayName,
                             "Comparative study has resolved a branch of the " + XenoDatabase.Biospheres[c.biosphere].displayName + " tree of life.\n\n<b>" +
                             c.rank + " " + c.displayName + "</b>" + (string.IsNullOrEmpty(c.era) ? "" : " (" + c.era + ")") + "\n" + c.description);
+                    }
                 foreach (var p in XenoDatabase.Panspermia.Values)
                     if (panState[p.name] == RevealState.Revealed && announced.Add("pan:" + p.name))
+                    {
+                        OnRevealed(XenoAchievement.Panspermia, p.name, p.target.body);
                         Announce("Panspermia event confirmed!",
                             "<b>" + p.displayName + "</b>\n" + p.mechanism + (string.IsNullOrEmpty(p.ageText) ? "" : ", " + p.ageText) +
                             "\n\n" + (p.targetCladeDef != null && p.targetCladeDef.name != p.target.rootClade ? "The " + p.targetCladeDef.displayName + " of " + p.target.body + " descend" : "Life on " + p.target.body + " descends") + " from the " + p.source.displayName + " lineage of " +
                             XenoDatabase.Biospheres[p.source.biosphere].body + ".\n\n" + p.description);
+                    }
             }
             else
             {
@@ -287,6 +307,7 @@ namespace Xenobiology
             }
 
             if (OnKnowledgeChanged != null) OnKnowledgeChanged();
+            FlushEvents();
         }
 
         static IEnumerable<CladeDef> Descendants(CladeDef c)
@@ -313,6 +334,7 @@ namespace Xenobiology
         public void DebugReset()
         {
             Species.Clear(); Fossils.Clear(); StudiedSites.Clear(); announced.Clear(); Lairs.Clear(); Analysed.Clear();
+            Records.Clear(); worldFirsts.Clear();
             Recompute(false);
         }
     }

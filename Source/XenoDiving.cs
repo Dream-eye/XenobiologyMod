@@ -33,6 +33,7 @@ namespace Xenobiology
             }
             Part p = v.rootPart;
             if (Diving && p != diver) EndDive();
+            if (ZooFacility.InTunnel(p)) { EndDive(); return; }      // walking a Xenozoo glass tunnel: dry inside
             bool inWater = v.altitude < 0.3 && (p.WaterContact || v.altitude < -0.6);
             if (!inWater) { EndDive(); return; }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 
 namespace Xenobiology
@@ -88,12 +89,25 @@ namespace Xenobiology
             InputLockManager.SetControlLock(ControlTypes.EVA_INPUT | ControlTypes.TIMEWARP | ControlTypes.THROTTLE, LockId);
             if (TimeWarp.CurrentRate > 1f) TimeWarp.SetRate(0, true);
 
-            kerbalAnim = kerbal.rootPart.GetComponentInChildren<Animation>();
-            seatedClip = null;
+            // sit the kerbal down: KerbalEVA's own "seatIdle" (the external command seat pose), on whichever Animation
+            // carries it; every other clip is stopped, or the walk cycle the EVA left running keeps playing under the rider
+            kerbalAnim = null; seatedClip = null;
+            string want = null;
+            try { if (eva != null && eva.Animations != null && eva.Animations.seatIdle != null) want = eva.Animations.seatIdle.animationName; } catch { }
+            foreach (Animation an in kerbal.rootPart.GetComponentsInChildren<Animation>(true))
+            {
+                if (!string.IsNullOrEmpty(want) && an[want] != null) { kerbalAnim = an; seatedClip = want; break; }
+                foreach (AnimationState st in an)
+                    if (st.name.IndexOf("seat", StringComparison.OrdinalIgnoreCase) >= 0 || st.name.IndexOf("sit", StringComparison.OrdinalIgnoreCase) >= 0) { kerbalAnim = an; seatedClip = st.name; break; }
+                if (kerbalAnim != null) break;
+            }
+            if (kerbalAnim == null) kerbalAnim = kerbal.rootPart.GetComponentInChildren<Animation>();
             if (kerbalAnim != null)
-                foreach (AnimationState st in kerbalAnim)
-                    if (st.name.IndexOf("seat", StringComparison.OrdinalIgnoreCase) >= 0) { seatedClip = st.name; break; }
-            if (seatedClip != null) { kerbalAnim[seatedClip].wrapMode = WrapMode.Loop; kerbalAnim.CrossFade(seatedClip, 0.3f); }
+            {
+                kerbalAnim.Stop();
+                if (seatedClip != null) { var sst = kerbalAnim[seatedClip]; sst.wrapMode = WrapMode.Loop; sst.layer = 10; sst.weight = 1f; kerbalAnim.Play(seatedClip, PlayMode.StopAll); }
+                else XenoLog.Warn("Mount: no seated clip on the kerbal (" + string.Join(", ", (from AnimationState a in kerbalAnim select a.name).ToArray()) + ")");
+            }
 
             ScreenMessages.PostScreenMessage("<color=#9CF0C8>" + kerbal.vesselName + " climbs onto the " + c.def.displayName + "!</color>", 4f, ScreenMessageStyle.UPPER_CENTER);
             if (XenoScenario.Instance != null) XenoScenario.Instance.RecordObservation(c.def, kerbal.vesselName, ScienceUtil.GetBiomedisplayName(c.body, c.biome));
@@ -167,7 +181,7 @@ namespace Xenobiology
                 if (XenoSettings.RideAttackKey != KeyCode.None && Input.GetKeyDown(XenoSettings.RideAttackKey)) i.attack = true;
                 Mount.input = i;
             }
-            if (kerbalAnim != null && seatedClip != null && !kerbalAnim.IsPlaying(seatedClip)) kerbalAnim.CrossFade(seatedClip, 0.2f);
+            if (kerbalAnim != null && seatedClip != null && !kerbalAnim.IsPlaying(seatedClip)) kerbalAnim.Play(seatedClip, PlayMode.StopAll);
         }
 
         void FixedUpdate() { Pin(); }
@@ -198,9 +212,14 @@ namespace Xenobiology
                 string pips = "";
                 if (c.def.flight != null)
                     for (int i = 0; i < c.def.flight.flapStamina; i++) pips += i < Mathf.FloorToInt(c.stamina) ? "●" : "○";
-                status = string.Format("<b>{0}</b> — gliding  {1:F0} m/s  {2:F0} m above ground  {3:+0.0;-0.0} m/s vertical   flaps {4}\n" +
-                                       "W dive · S pull up · A/D bank · Space flap · {5} dismount (you will fall!)",
-                    c.def.displayName, c.speed, c.HeightAboveGround, c.vSpeed, pips, XenoSettings.MountKey);
+                string tag = c.Stalling ? "  <color=#FF6050><b>STALL</b></color>"
+                           : c.Overspeed ? "  <color=#80D0FF><b>OVERSPEED</b></color>"
+                           : c.Diving ? "  <color=#C0E0FF>diving</color>" : "";
+                if (c.RidgeLift > 0.3f) tag += string.Format("  <color=#A0FFA0>updraft +{0:F1}</color>", c.RidgeLift);
+                string vmax = c.def.flight != null ? string.Format(" / {0:F0}", c.def.flight.maxSpeed) : "";
+                status = string.Format("<b>{0}</b> — airspeed {1:F0}{6} m/s  {2:F0} m above ground  {3:+0.0;-0.0} m/s vertical  path {7:+0;-0}°   flaps {4}{8}\n" +
+                                       "W dive (trades height for speed) · S pull up / flare · A/D bank · Space flap · {5} dismount (you will fall!)",
+                    c.def.displayName, c.Airspeed, c.HeightAboveGround, c.vSpeed, pips, XenoSettings.MountKey, vmax, c.PathAngle, tag);
             }
             else
             {
@@ -210,8 +229,10 @@ namespace Xenobiology
                     c.def.attack != null ? " · " + XenoSettings.RideAttackKey + " attack" : "",
                     XenoSettings.MountKey);
             }
-            float w = 640, h = 46;
+            float w = c.airborne ? 820 : 640, h = 46;
             GUI.Box(new Rect((Screen.width - w) / 2, Screen.height - h - 90, w, h), status, hud);
+            if (c.def.mount.bags > 0 && Saddlebags.Instance != null && GUI.Button(new Rect((Screen.width + w) / 2 + 8, Screen.height - h - 90, 110, h), "Saddlebags"))
+                Saddlebags.Instance.Open(Rider, c);
         }
     }
 }

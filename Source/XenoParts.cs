@@ -82,7 +82,7 @@ namespace Xenobiology
             if (PartUtil.Underwater(c) != eyeUnder) return false;      // the water surface blocks the view
             // terrain blocks the view (layer 15); ignore hits right next to the creature
             RaycastHit hit;
-            if (Physics.Raycast(eye, d.normalized, out hit, dist - Mathf.Max(1f, c.def.size * 0.5f), Geo.SceneryMask, QueryTriggerInteraction.Ignore))
+            if (Geo.RaycastScenery(eye, d.normalized, out hit, dist - Mathf.Max(1f, c.def.size * 0.5f)))
                 return false;
             return true;
         }
@@ -118,7 +118,7 @@ namespace Xenobiology
             if (!manual && shot.Contains(key)) return;
             shot.Add(key);
             string biomeName = ScienceUtil.GetBiomedisplayName(vessel.mainBody, c.biome);
-            bool isNew = XenoScenario.Instance != null && XenoScenario.Instance.RecordObservation(c.def, vessel.vesselName + " (tracking camera)", biomeName);
+            bool isNew = XenoScenario.Instance != null && XenoScenario.Instance.RecordObservation(c.def, vessel.vesselName + " (tracking camera)", biomeName, vessel.GetVesselCrew());
             if (!isNew) ScreenMessages.PostScreenMessage("Camera: photographed " + c.def.displayName, 3f, ScreenMessageStyle.UPPER_LEFT);
             XenoScience.Collect(this, experimentID, c.def.name, c.def.displayName, c.def.scienceValue * scienceMultiplier, c.biome,
                 "Telephoto images of " + c.def.displayName + ". " + c.def.description, "Photos stored");
@@ -258,7 +258,7 @@ namespace Xenobiology
                 string key = c.def.name + "|" + c.biome;
                 if (heard.Contains(key)) continue;
                 heard.Add(key);
-                bool isNew = XenoScenario.Instance != null && XenoScenario.Instance.RecordObservation(c.def, vessel.vesselName + " (hydrophone)", ScienceUtil.GetBiomedisplayName(body, c.biome));
+                bool isNew = XenoScenario.Instance != null && XenoScenario.Instance.RecordObservation(c.def, vessel.vesselName + " (hydrophone)", ScienceUtil.GetBiomedisplayName(body, c.biome), vessel.GetVesselCrew());
                 if (!isNew)
                     ScreenMessages.PostScreenMessage(string.Format("Hydrophone: {0}, {1:F1} km {2}", c.def.displayName, c.dist / 1000.0, Geo.CompassName(c.bearing)), 4f, ScreenMessageStyle.UPPER_LEFT);
                 XenoScience.Collect(this, experimentID, c.def.name, c.def.displayName, c.def.scienceValue * scienceMultiplier, c.biome,
@@ -323,6 +323,14 @@ namespace Xenobiology
         [KSPField] public float liveMultiplier = 3f;        // science = scienceValue x this on recovery (alive)
         [KSPField] public float deadMultiplier = 1.2f;
         [KSPField] public string experimentID = "xenoSpecimen";
+        [KSPField] public bool aquatic = false;              // CO-Z/A: a water-filled tank for aquatic life (and only aquatic life)
+        [KSPField] public string waterResource = "HabitatWater";
+        [KSPField] public float waterPerSpecimen = 0.05f;    // units/s flushed through the filters per living specimen
+        [KSPField] public float minWaterFraction = 0.3f;     // below this the tank can't keep anything alive
+        [KSPField] public bool cryo = false;                 // Cryo-Stasis Pod: specimens are frozen (no power while frozen, survive any trip)
+        [KSPField] public float freezeEC = 40f;              // EC to freeze one specimen
+        [KSPField] public float reserveDays = 10f;           // days specimens survive while the vessel is unloaded (not simulated)
+        [KSPField(isPersistant = true)] public double lastActiveUT = -1;
 
         [KSPField(guiActive = true, guiActiveEditor = true, guiName = "Specimens")]
         public string status = "empty";
@@ -341,6 +349,10 @@ namespace Xenobiology
 
         public override string GetInfo()
         {
+            if (cryo) return string.Format("Cryogenic stasis for live specimens: frozen on capture, revived at the Xenozoo.\n<b>Capacity:</b> {0:F1} units\n<b>Largest specimen:</b> {1:F1} m\n<b>Freezing:</b> {2:F0} EC per specimen, then no power at all\n<b>Survives:</b> any journey (other units manage {3:F0} days unattended)\n<b>Recovery value:</b> {4:F0}x field notes",
+                capacity, maxSpecimenSize, freezeEC, reserveDays, liveMultiplier);
+            if (aquatic) return string.Format("Water-filled holding tank for live aquatic specimens.\n<b>Capacity:</b> {0:F1} units\n<b>Largest specimen:</b> {1:F1} m\n<b>Power:</b> {2:F2} EC/s per specimen\n<b>Water:</b> fill while splashed down; filters use {3:F2} u/s per specimen\n<b>Recovery value:</b> {4:F0}x field notes alive",
+                capacity, maxSpecimenSize, ecPerSpecimen, waterPerSpecimen, liveMultiplier);
             return string.Format("Life-supported holding pens for live specimens.\n<b>Capacity:</b> {0:F1} units\n<b>Largest specimen:</b> {1:F1} m (megafauna will not fit)\n<b>Power:</b> {2:F2} EC/s per specimen\n<b>Recovery value:</b> {3:F0}x field notes alive, {4:F1}x dead",
                 capacity, maxSpecimenSize, ecPerSpecimen, liveMultiplier, deadMultiplier);
         }
@@ -348,6 +360,9 @@ namespace Xenobiology
         /// <returns>null if it fits, otherwise the reason it doesn't</returns>
         public string WhyNot(LifeformDef d)
         {
+            if (aquatic && !ZooDefs.Aquatic(d)) return "The " + part.partInfo.title + " is a water tank: the " + d.displayName + " would drown.";
+            if (!aquatic && !cryo && ZooDefs.Aquatic(d) && !d.amphibious) return "The " + d.displayName + " is aquatic: it needs a CO-Z/A Aqua-Tank (or a Cryo-Stasis Pod).";
+            if (aquatic && WaterFraction < minWaterFraction) return "The Aqua-Tank is nearly dry. Fill it while splashed down first.";
             if (d.unique || d.size > 8f) return "The " + d.displayName + " is megafauna - it will not fit in a CO-Z unit (and would not appreciate the attempt).";
             if (d.size > maxSpecimenSize) return string.Format("The {0} is too big for the containment hatch ({1:F1} m, max {2:F1} m).", d.displayName, d.size, maxSpecimenSize);
             if (Used + VolumeOf(d) > capacity + 1e-4f) return string.Format("Not enough room: {0:F2} units needed, {1:F2} free.", VolumeOf(d), capacity - Used);
@@ -368,25 +383,61 @@ namespace Xenobiology
                 title = exp.experimentTitle + ": " + d.displayName + " (" + c.body.displayName.LocalizeRemoveGender() + ")";
             }
             specimens.Add(new Specimen { species = d.name, biome = c.biome, subjectId = subjectId, title = title, catcher = catcher, caughtUT = Planetarium.GetUniversalTime(), volume = VolumeOf(d) });
+            if (cryo && !PartUtil.DrawEC(part, freezeEC, 1.0))
+                ScreenMessages.PostScreenMessage("Freezing on reserve power: recharge the batteries.", 4f, ScreenMessageStyle.UPPER_CENTER);
             UpdateStatus();
         }
 
-        void UpdateStatus()
+        public void UpdateStatus()
         {
             if (specimens.Count == 0) { status = string.Format("empty (0/{0:F1})", capacity); return; }
             int dead = specimens.Count(s => !s.alive);
             status = string.Format("{0}{1} ({2:F1}/{3:F1})", specimens.Count, dead > 0 ? ", " + dead + " dead" : "", Used, capacity);
         }
 
-        public override void OnStart(StartState state) { UpdateStatus(); }
+        public override void OnStart(StartState state)
+        {
+            UpdateStatus();
+            if (state == StartState.Editor || !HighLogic.LoadedSceneIsFlight) return;
+            // a long unloaded stretch: nothing simulated the life support, so charge it now (cryo pods don't care)
+            double now = Planetarium.GetUniversalTime();
+            if (lastActiveUT > 0 && now - lastActiveUT > 600 && !cryo && specimens.Any(s => s.alive))
+            {
+                double days = (now - lastActiveUT) / ZooScenario.DaySeconds;
+                if (days > reserveDays)
+                {
+                    foreach (var s in specimens) s.alive = false;
+                    ScreenMessages.PostScreenMessage(string.Format("<color=#FF8060>{0}: the life-support reserves ran out {1:F0} days into the trip. The specimens have died. (Long journeys need a Cryo-Stasis Pod.)</color>",
+                        part.partInfo.title, reserveDays), 10f, ScreenMessageStyle.UPPER_CENTER);
+                    UpdateStatus();
+                }
+            }
+            lastActiveUT = now;
+        }
+
+        /// <summary>For unloaded vessels (recovery from the tracking station): would these specimens still be alive?</summary>
+        public static bool SurvivedUnloaded(ConfigNode moduleValues, bool isCryo, float reserve)
+        {
+            if (isCryo || moduleValues == null) return true;
+            double last = -1; moduleValues.TryGetValue("lastActiveUT", ref last);
+            if (last <= 0) return true;
+            return (Planetarium.GetUniversalTime() - last) / ZooScenario.DaySeconds <= reserve;
+        }
 
         public void FixedUpdate()
         {
-            if (!HighLogic.LoadedSceneIsFlight || specimens.Count == 0) return;
+            if (!HighLogic.LoadedSceneIsFlight) return;
+            lastActiveUT = Planetarium.GetUniversalTime();
+            if (specimens.Count == 0) return;
             int alive = specimens.Count(s => s.alive);
-            if (alive == 0) return;
+            if (alive == 0 || cryo) return;                       // frozen specimens need nothing
             float dt = TimeWarp.fixedDeltaTime;
             bool powered = PartUtil.DrawEC(part, ecPerSpecimen * alive, dt);
+            if (aquatic && powered)
+            {
+                part.RequestResource(waterResource, (double)waterPerSpecimen * alive * dt);
+                if (WaterFraction < minWaterFraction) powered = false;       // a dry tank kills just as surely as a flat battery
+            }
             foreach (var s in specimens)
             {
                 if (!s.alive) continue;
@@ -411,6 +462,90 @@ namespace Xenobiology
                 return (d != null ? d.displayName : x.species) + (x.alive ? "" : " (dead)") + ", caught by " + x.catcher;
             }).ToArray());
             ScreenMessages.PostScreenMessage(s, 6f, ScreenMessageStyle.UPPER_CENTER);
+        }
+
+        public float WaterFraction
+        {
+            get
+            {
+                if (!aquatic || part.Resources == null || !part.Resources.Contains(waterResource)) return 1f;
+                var r = part.Resources[waterResource];
+                return r.maxAmount > 0 ? (float)(r.amount / r.maxAmount) : 0f;
+            }
+        }
+
+        [KSPEvent(guiActive = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 6f, guiName = "Fill Tank", active = false)]
+        public void FillTank()
+        {
+            if (!aquatic || part.Resources == null || !part.Resources.Contains(waterResource)) return;
+            if (!vessel.Splashed && !part.WaterContact) { ScreenMessages.PostScreenMessage("The tank fills from the water around it: splash down first.", 3f, ScreenMessageStyle.UPPER_CENTER); return; }
+            var r = part.Resources[waterResource]; r.amount = r.maxAmount;
+            ScreenMessages.PostScreenMessage("Aqua-Tank filled with " + (vessel.mainBody != null ? vessel.mainBody.displayName.LocalizeRemoveGender() : "local") + " water.", 3f, ScreenMessageStyle.UPPER_CENTER);
+        }
+
+        /// <summary>Moves living specimens into other containment units on this vessel (e.g. an aquatic catch from a
+        /// diver's CO-Z/A into the big tank, or to free a hatch). Each goes to the first unit that will take it.</summary>
+        [KSPEvent(guiActive = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 6f, guiName = "Transfer Specimens", active = false)]
+        public void TransferSpecimens()
+        {
+            var others = vessel.FindPartModulesImplementing<ModuleXenoContainment>().Where(m => m != this).ToList();
+            int moved = 0;
+            foreach (var s in specimens.ToList())
+            {
+                LifeformDef d; if (!XenoDatabase.Lifeforms.TryGetValue(s.species, out d)) continue;
+                var to = others.FirstOrDefault(m => m.WhyNot(d) == null);
+                if (to == null) continue;
+                specimens.Remove(s); to.specimens.Add(s); to.UpdateStatus(); moved++;
+            }
+            UpdateStatus();
+            ScreenMessages.PostScreenMessage(moved > 0 ? moved + " specimen(s) transferred." : "No other unit on this vessel can take them.", 3f, ScreenMessageStyle.UPPER_CENTER);
+        }
+
+        // ---------------------------------------------------------------- Xenozoo
+        float zooCheck;
+        void Update()
+        {
+            if (!HighLogic.LoadedSceneIsFlight || vessel == null) return;
+            zooCheck -= Time.deltaTime;
+            if (zooCheck > 0f) return;
+            zooCheck = 1f;
+            var ev = Events["TransferToZoo"];
+            bool near = ZooFacility.Instance != null && ZooFacility.Instance.Near(vessel, 450) && (vessel.Landed || vessel.Splashed || vessel.isEVA || vessel.srfSpeed < 1.0);
+            if (ev != null) ev.active = near && specimens.Any(s => s.alive);
+            var tr = Events["TransferSpecimens"];
+            if (tr != null) tr.active = specimens.Count > 0 && vessel.parts.Count(p => p.FindModuleImplementing<ModuleXenoContainment>() != null) > 1;
+            var fl = Events["FillTank"];
+            if (fl != null) fl.active = aquatic && (vessel.Splashed || part.WaterContact) && WaterFraction < 0.999f;
+        }
+
+        /// <summary>Hands every living specimen to the Xenozoo on the spot. The recovery science is paid now (it is the
+        /// same KSC lab that would study it after recovery), so delivering in person stacks just like recovering.</summary>
+        [KSPEvent(guiActive = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 8f, guiName = "Transfer to Xenozoo", active = false)]
+        public void TransferToZoo()
+        {
+            var zoo = ZooScenario.Instance;
+            if (zoo == null) return;
+            int n = 0; float sci = 0f;
+            var msgs = new List<string>();
+            foreach (var s in specimens.Where(x => x.alive).ToList())
+            {
+                LifeformDef d;
+                if (!XenoDatabase.Lifeforms.TryGetValue(s.species, out d)) continue;
+                string origin = (d.celestialBody != null ? d.celestialBody.displayName.LocalizeRemoveGender() : d.body) + (string.IsNullOrEmpty(s.biome) ? "" : ", " + s.biome);
+                string msg;
+                var r = zoo.Deposit(d, origin, s.catcher, out msg, true);
+                msgs.Add(msg);
+                if (r == null) continue;
+                if (ResearchAndDevelopment.Instance != null)
+                {
+                    ScienceSubject subj = ResearchAndDevelopment.GetSubjectByID(s.subjectId);
+                    if (subj != null) sci += ResearchAndDevelopment.Instance.SubmitScienceData(d.scienceValue * liveMultiplier, subj, 1f, null);
+                }
+                specimens.Remove(s);
+                n++;
+            }
+            UpdateStatus();
+            ScreenMessages.PostScreenMessage("<color=#9FE07F>" + string.Join("\n", msgs.ToArray()) + (sci > 0.05f ? string.Format("\n+{0:F1} science", sci) : "") + "</color>", 7f, ScreenMessageStyle.UPPER_CENTER);
         }
 
         [KSPEvent(guiActive = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 6f, guiName = "Release Specimens")]

@@ -173,6 +173,7 @@ namespace Xenobiology
                 string n = t == Tab.Tree ? "Tree of Life" : t.ToString();
                 if (GUILayout.Toggle(tab == t, n, GUI.skin.button)) tab = t;
             }
+            if (XenoSettings.XenozooEnabled && GUILayout.Button("Xenozoo", GUILayout.Width(80))) ZooUI.Toggle();   // ZooUI.cs
             GUILayout.EndHorizontal();
             BiosphereDef bio = selBio != null ? XenoDatabase.Biospheres[selBio] : null;
             if (bio != null)
@@ -513,6 +514,12 @@ namespace Xenobiology
             }
             GUILayout.Label(l.displayName, title);
             if (!string.IsNullOrEmpty(l.scientificName)) GUILayout.Label(l.scientificName, italic);
+            ExtinctionRecord ext;
+            if (scen.Extinct.TryGetValue(l.name, out ext))
+                GUILayout.Label(string.Format("<color=#D07060><b>EXTINCT</b></color>  <color=#B09080>since {0}{1}</color>", KSPUtil.PrintDateCompact(ext.ut, true),
+                    string.IsNullOrEmpty(ext.by) ? "" : ", by " + ext.by), small);
+            int kills = XenoScenario.KillCount(l.name);
+            if (kills > 0) GUILayout.Label(string.Format("<b>Killed:</b> {0}", kills), small);
             GUILayout.Label("<b>Lineage:</b> " + LineageText(l.parentClade, scen), small);
             GUILayout.Label(string.Format("<b>Habitat:</b> {0}   <b>Active:</b> {1}\n<b>Temperament:</b> {2}   <b>Size:</b> {3:0.#} m", l.habitat, l.activeTime == ActivityTime.Any ? "day & night" : l.activeTime.ToString(), l.temperament, l.size), small);
             if (l.biomes.Length > 0) GUILayout.Label("<b>Range:</b> " + string.Join(", ", RangeNames(l)), small);
@@ -528,6 +535,8 @@ namespace Xenobiology
                 GUILayout.Label(string.Format("First observed by {0}{1}, {2}. Observations: {3}", rec.discoveredBy,
                     string.IsNullOrEmpty(rec.firstBiome) ? "" : " in " + rec.firstBiome, KSPUtil.PrintDateCompact(rec.firstSeenUT, true), rec.observations), small);
                 if (scen.IsAnalysed(l)) GUILayout.Label("<color=#9FE0B0>Lab-analysed: tissue sampled and sequenced.</color>", small);
+                ZooFieldGuide.Draw(l, scen, wrap, small, header);      // Xenozoo research tiers (ZooResearch.cs)
+                LanguageUI.Draw(l, wrap, small);
             }
         }
 

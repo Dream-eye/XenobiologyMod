@@ -56,6 +56,10 @@ namespace Xenobiology
 
         public static bool DebugMode = false;
 
+        // Xenozoo (beta): the KSC zoo facility, its window, career contracts and keeper careers. Off by default
+        // until it has been tested in game; turn on with  xenozooEnabled = true  in XENOBIOLOGY_SETTINGS.
+        public static bool XenozooEnabled = false;
+
         public static void Load()
         {
             ConfigNode[] nodes = GameDatabase.Instance.GetConfigNodes("XENOBIOLOGY_SETTINGS");
@@ -91,6 +95,7 @@ namespace Xenobiology
             n.TryGetValue("kerbalDiving", ref KerbalDiving);
             n.TryGetValue("projectileDamage", ref ProjectileDamage);
             n.TryGetValue("lairWaypoints", ref LairWaypoints);
+            n.TryGetValue("xenozooEnabled", ref XenozooEnabled);
 
             ObserveKey = ParseKey(n.GetValue("observeKey"), ObserveKey);
             FieldGuideKey = ParseKey(n.GetValue("fieldGuideKey"), FieldGuideKey);
@@ -99,7 +104,7 @@ namespace Xenobiology
             RideAttackKey = ParseKey(n.GetValue("rideAttackKey"), RideAttackKey);
 
             if (DespawnRadius < SpawnRadius + 100f) DespawnRadius = SpawnRadius + 100f;
-            XenoLog.Info("Settings loaded (maxActive=" + MaxActiveCreatures + ", spawnRadius=" + SpawnRadius + ")");
+            XenoLog.Info("Settings loaded (maxActive=" + MaxActiveCreatures + ", spawnRadius=" + SpawnRadius + ", xenozoo=" + (XenozooEnabled ? "on" : "off") + ")");
         }
 
         static KeyCode ParseKey(string s, KeyCode fallback)

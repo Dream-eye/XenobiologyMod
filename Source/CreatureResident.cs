@@ -57,6 +57,14 @@ namespace Xenobiology
                 return;
             }
 
+            // ---- provoked (e.g. the vault alarm), or townsfolk greeting a visitor instead of guarding a lair
+            if (provokedTimer > 0f && ThinkProvoked(dt)) return;
+            if (IsVillager)
+            {
+                if (VillagerReact(dt, threat, tDist, tBearing)) return;
+                threat = false;                    // people don't treat visitors as intruders
+            }
+
             // ---- intruders
             float notice = def.roar != null ? Mathf.Max(def.roar.range, def.alertDistance) : def.alertDistance;
             if (threat && tDist < notice && threatVessel != null && (!inside || tDist < 60))
@@ -72,7 +80,7 @@ namespace Xenobiology
                     if (tDist < 1500) ScreenMessages.PostScreenMessage("<color=#FF9050>A bellow shakes the hills...</color>", 3f, ScreenMessageStyle.UPPER_CENTER);
                     return;
                 }
-                if (def.attack != null && tDist < def.attack.range)
+                if (def.attack != null && !def.attack.onlyWhenProvoked && tDist < def.attack.range)
                 {
                     if (Mathf.Abs(Mathf.DeltaAngle((float)heading, (float)tBearing)) < 40f) StartAttack();
                     if (state == CreatureState.Attack) return;
@@ -180,6 +188,7 @@ namespace Xenobiology
 
         void UpdateThrow(float p)
         {
+            if (UpdateSporeThrow(p)) return;
             var t = def.throwing;
             if (throwTarget != null) targetHeading = Geo.Bearing(body, lat, lon, throwTarget.latitude, throwTarget.longitude);
             if (heldRock != null && !heldRock.activeSelf && p > t.releaseTime * 0.35f)
@@ -208,6 +217,7 @@ namespace Xenobiology
 
         void EndThrow()
         {
+            EndSporeThrow();
             if (heldRock != null) { Destroy(heldRock); heldRock = null; }
             throwTarget = null;
         }

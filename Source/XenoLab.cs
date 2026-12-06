@@ -35,7 +35,7 @@ namespace Xenobiology
 
         public override string GetInfo()
         {
-            return string.Format("Analyses xenobiology specimens (CO-Z units) and fossil samples carried on the vessel.\n<b>Time:</b> {0:F0} h per item, faster with more experienced scientists\n<b>Power:</b> {1:F1} EC/s while working\n<b>Each analysis:</b> new science and +1 evidence for the tree of life",
+            return string.Format("Analyses xenobiology specimens (CO-Z units), fossil samples and alien artifacts carried on the vessel.\n<b>Time:</b> {0:F0} h per item, faster with more experienced scientists\n<b>Power:</b> {1:F1} EC/s while working\n<b>Each analysis:</b> new science and +1 evidence for the tree of life",
                 hoursPerItem, ecPerSecond);
         }
 
@@ -67,7 +67,38 @@ namespace Xenobiology
                     if (scen.Analysed.Contains(key) || !seen.Add(key)) continue;
                     list.Add(new Item { key = key, title = f.displayName + " sample", value = f.scienceValue * fossilMultiplier, body = f.celestialBody });
                 }
+            // alien artifacts and goods: anywhere in the vessel's inventories (cargo containers, crew)
+            foreach (var g in ArtifactsAboard())
+            {
+                if (g.labScience <= 0f) continue;
+                string key = g.Key;
+                if (scen.Analysed.Contains(key) || !seen.Add(key)) continue;
+                list.Add(new Item { key = key, title = g.displayName, value = g.labScience, body = g.celestialBody });
+            }
             return list;
+        }
+
+        List<GoodDef> ArtifactsAboard()
+        {
+            var found = new List<GoodDef>();
+            if (XenoTrade.Goods.Count == 0) return found;
+            try
+            {
+                foreach (Part p in vessel.parts)
+                {
+                    var g0 = XenoTrade.Good(p.partInfo != null ? p.partInfo.name : null);
+                    if (g0 != null) found.Add(g0);
+                    foreach (var inv in p.FindModulesImplementing<ModuleInventoryPart>())
+                        foreach (string pn in inv.InventoryPartsList) { var g = XenoTrade.Good(pn); if (g != null) found.Add(g); }
+                    foreach (ProtoCrewMember c in p.protoModuleCrew)
+                    {
+                        var ki = c.KerbalInventoryModule;
+                        if (ki != null) foreach (string pn in ki.InventoryPartsList) { var g = XenoTrade.Good(pn); if (g != null) found.Add(g); }
+                    }
+                }
+            }
+            catch (Exception e) { XenoLog.Dbg("Artifact scan: " + e.Message); }
+            return found;
         }
 
         /// <summary>Work rate from the scientists inside this part: 1 + 0.5 per level, summed over scientists.</summary>
@@ -89,7 +120,7 @@ namespace Xenobiology
             if (Rate() <= 0f) { ScreenMessages.PostScreenMessage("A scientist must be working in the lab.", 4f, ScreenMessageStyle.UPPER_CENTER); return; }
             if (string.IsNullOrEmpty(jobKey) && !NextJob())
             {
-                ScreenMessages.PostScreenMessage("Nothing new to analyse: bring CO-Z specimens or fossil survey samples aboard.", 5f, ScreenMessageStyle.UPPER_CENTER);
+                ScreenMessages.PostScreenMessage("Nothing new to analyse: bring CO-Z specimens, fossil survey samples or alien artifacts aboard.", 5f, ScreenMessageStyle.UPPER_CENTER);
                 return;
             }
             running = true;
@@ -164,7 +195,7 @@ namespace Xenobiology
             if (item.key == null) { XenoLog.Info("Analysis of " + title + " abandoned: the sample is no longer aboard"); return; }
 
             var scen = XenoScenario.Instance;
-            if (scen != null) scen.RecordAnalysis(key);
+            if (scen != null) scen.RecordAnalysis(key, part.protoModuleCrew.Where(c => c != null && c.experienceTrait != null && c.experienceTrait.TypeName == "Scientist"));
             ScreenMessages.PostScreenMessage("<color=#9FE0B0>Lab analysis complete: " + title + "</color>", 6f, ScreenMessageStyle.UPPER_CENTER);
             Deliver(item);
             if (!NextJob()) { running = false; ScreenMessages.PostScreenMessage("Xeno analysis: all items analysed.", 4f, ScreenMessageStyle.UPPER_CENTER); }

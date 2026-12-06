@@ -34,6 +34,8 @@ namespace Xenobiology
 
         static readonly Dictionary<string, Material> mats = new Dictionary<string, Material>();
 
+        internal static Material ParticleMaterial(string kind) { return Mat(kind); }
+
         static Material Mat(string kind)
         {
             string k = (kind ?? "Motes").ToLowerInvariant();

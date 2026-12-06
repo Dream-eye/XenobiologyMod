@@ -11,6 +11,9 @@ namespace Xenobiology
     ///   1 mid    - no shadows, 2-bone skinning, ground probe 5x a second instead of every frame;
     ///   2 far    - also 1-bone skinning, and the AI/motion runs every 3rd frame (accumulating the time);
     ///   3 culled - too far to see: renderers and animation off, AI every 8th frame, no per-frame placement.
+    /// Mesh LODs (optional): a model may carry lighter copies of a skinned mesh named "<mesh>_lod1" and "<mesh>_lod2",
+    /// bound to the same bones. Level 1 draws the _lod1 copy and level 2 the _lod2 copy (or the lightest one there is)
+    /// in place of the full mesh; models without them are unaffected.
     /// Distances scale with the creature's size, so a 40 m giant stays visible kilometres away and a butterfly
     /// disappears at a few hundred metres, where it would be a pixel anyway.
     /// </summary>
@@ -25,6 +28,8 @@ namespace Xenobiology
         SkinnedMeshRenderer[] lodSkins;
         Animation[] lodAnims;
         float probeTimer, airProbeTimer, airTerr = float.NaN;
+        int[] meshLevel;                // per renderer: -1 always drawn, 0 full mesh, 1/2 the _lod1/_lod2 copy
+        int lodMeshMax;                 // the lightest mesh level this model has (0 = no mesh LODs)
         static int slotCounter;
 
         void InitLod()
@@ -32,10 +37,12 @@ namespace Xenobiology
             lodSkins = GetComponentsInChildren<SkinnedMeshRenderer>(true);
             lodAnims = GetComponentsInChildren<Animation>(true);
             lodSlot = (slotCounter++) & 7;
+            InitMeshLods();
             lodTimer = (lodSlot & 3) * 0.12f;           // spread the distance checks over a few frames
             Lod = -1;
             lodReady = true;
             SetLod(0);
+            if (meshLevel != null) ApplyVisibility();          // hide the spare mesh copies from the start
         }
 
         float LodNear { get { return XenoSettings.LodNearDistance + def.size * 10f; } }
@@ -82,6 +89,7 @@ namespace Xenobiology
                 foreach (var s in lodSkins)
                     if (s != null) s.quality = l == 0 ? SkinQuality.Auto : l == 1 ? SkinQuality.Bone2 : SkinQuality.Bone1;
             bool cull = l == 3;
+            if (meshLevel != null && cull == lodHidden && MeshLevelFor(l) != MeshLevelFor(was)) ApplyVisibility();   // swap mesh copies
             if (cull != lodHidden)
             {
                 lodHidden = cull;
@@ -92,11 +100,43 @@ namespace Xenobiology
             if (was >= 2 && l < 2) pendingDt = 0f;
         }
 
+        void InitMeshLods()
+        {
+            lodMeshMax = 0; meshLevel = null;
+            if (renderers == null) return;
+            var names = new System.Collections.Generic.HashSet<string>();
+            foreach (var r in renderers) if (r != null) names.Add(r.name);
+            var lv = new int[renderers.Length];
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                var r = renderers[i]; lv[i] = -1;
+                if (r == null) continue;
+                if (r.name.EndsWith("_lod1")) { lv[i] = 1; lodMeshMax = Math.Max(lodMeshMax, 1); }
+                else if (r.name.EndsWith("_lod2")) { lv[i] = 2; lodMeshMax = Math.Max(lodMeshMax, 2); }
+                else if (names.Contains(r.name + "_lod1") || names.Contains(r.name + "_lod2")) lv[i] = 0;
+            }
+            if (lodMeshMax > 0) meshLevel = lv;
+        }
+
+        /// <summary>Which mesh copy a LOD level draws: the copy for that level, or the lightest one below it.</summary>
+        int MeshLevelFor(int l)
+        {
+            int m = Math.Min(Math.Max(l, 0), lodMeshMax);
+            if (m == 1 && meshLevel != null && Array.IndexOf(meshLevel, 1) < 0) m = 0;
+            return m;
+        }
+
         void ApplyVisibility()
         {
             if (renderers == null) return;
             bool show = !hidden && !lodHidden;
-            foreach (var r in renderers) if (r != null) r.enabled = show;
+            int ml = meshLevel != null ? MeshLevelFor(Lod) : 0;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                var r = renderers[i]; if (r == null) continue;
+                int lv = meshLevel != null ? meshLevel[i] : -1;
+                r.enabled = show && (lv < 0 || lv == ml);
+            }
         }
 
         /// <summary>Far creatures think and move every few frames, with the skipped time added up.</summary>

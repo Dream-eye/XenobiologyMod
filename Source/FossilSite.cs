@@ -99,6 +99,25 @@ namespace Xenobiology
 
         // ---------------------------------------------------------- procedural outcrops
 
+        /// <summary>MODEL collide = true: a static MeshCollider per mesh, on a child object in layer 15 (Local Scenery, the
+        /// layer terrain and KSC buildings use), so landing gear, wheels and walking Kerbals rest on the model. The render
+        /// objects keep their own layer.</summary>
+        static void AddMeshColliders(GameObject m)
+        {
+            int n = 0;
+            foreach (MeshFilter mf in m.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf.sharedMesh == null) continue;
+                var g = new GameObject(mf.name + "_collider");
+                g.layer = 15;
+                g.transform.SetParent(mf.transform, false);
+                var mc = g.AddComponent<MeshCollider>();
+                mc.sharedMesh = mf.sharedMesh;
+                n++;
+            }
+            XenoLog.Info("Fossil model " + m.name + ": " + n + " mesh colliders");
+        }
+
         public static GameObject Build(FossilDef def, string objName, bool studied)
         {
             if (def.model != null)
@@ -114,6 +133,7 @@ namespace Xenobiology
                     m.transform.localRotation = Quaternion.Euler(def.model.rotationOffset);
                     m.transform.localScale = Vector3.one * def.model.scale;
                     foreach (Collider c in m.GetComponentsInChildren<Collider>(true)) Object.Destroy(c);
+                    if (def.model.collide) AddMeshColliders(m);
                     r.transform.localScale = Vector3.one * def.size;
                     if (def.landmark && def.studyPoints.Count > 0)
                         foreach (var sp in def.studyPoints) AddBeacon(r.transform, studied, sp + Vector3.up * (def.beaconSize * 4f), def.beaconSize);

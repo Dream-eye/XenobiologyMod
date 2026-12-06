@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 
 namespace Xenobiology
@@ -15,6 +16,45 @@ namespace Xenobiology
 
         [KSPField(guiActive = true, guiName = "Nearest fossil")]
         public string nearestFossilStatus = "—";
+
+        // ---- hand-held tranquilizer pistol: a few darts per EVA, short range
+        const float PistolRange = 60f;
+        [KSPField(guiActive = true, guiName = "Dart pistol")]
+        public string pistolStatus = "4 darts";
+        int pistolDarts = 4;
+        float pistolCooldown;
+
+        [KSPEvent(guiActive = true, guiName = "Fire Dart Pistol", active = false)]
+        public void FirePistol()
+        {
+            if (pistolDarts <= 0 || pistolCooldown > 0f) return;
+            var sp = XenoSpawner.Instance; if (sp == null) return;
+            CreatureController best = null; double bd = PistolRange; Vector3d me = vessel.GetWorldPos3D();
+            foreach (var c in sp.Creatures)
+            {
+                if (c == null || c.Sedated || c.zooPen != null || c.lair != null || c.Ridden || c.ZooDead || c.state == CreatureState.Underground) continue;
+                double d = (c.WorldPos - me).magnitude;
+                if (d < bd) { bd = d; best = c; }
+            }
+            if (best == null) { ScreenMessages.PostScreenMessage("Nothing within " + PistolRange + " m to dart.", 3f, ScreenMessageStyle.UPPER_CENTER); return; }
+            pistolDarts--; pistolCooldown = 2.5f;
+            bool hit = UnityEngine.Random.value < Mathf.Lerp(0.95f, 0.55f, (float)(bd / PistolRange));
+            string msg = hit ? best.Dart(vessel, 1f) : "The dart misses.";
+            if (msg != null) ScreenMessages.PostScreenMessage("<color=#FFD080>" + msg + "</color>", 4f, ScreenMessageStyle.UPPER_CENTER);
+            pistolStatus = pistolDarts + (pistolDarts == 1 ? " dart" : " darts");
+        }
+
+        /// <summary>Refill the pistol from a Tranquilizer Dart Pack in this kerbal's inventory (holds 12).</summary>
+        [KSPEvent(guiActive = true, guiName = "Reload Dart Pistol", active = false)]
+        public void ReloadPistol()
+        {
+            string where;
+            if (pistolDarts >= XenoDartPacks.DartsPerPack) return;
+            if (!XenoDartPacks.Take(vessel, out where)) { ScreenMessages.PostScreenMessage("No Tranquilizer Dart Pack in this kerbal's inventory.", 3f, ScreenMessageStyle.UPPER_CENTER); return; }
+            pistolDarts = XenoDartPacks.DartsPerPack;
+            pistolStatus = pistolDarts + " darts";
+            ScreenMessages.PostScreenMessage("Dart pistol reloaded (12 darts).", 3f, ScreenMessageStyle.UPPER_CENTER);
+        }
 
         FossilSite studying;
         float studyProgress, studyDuration;
@@ -106,6 +146,7 @@ namespace Xenobiology
             if (rec != null && string.IsNullOrEmpty(rec.surveyedBy))
             {
                 rec.surveyedBy = who;
+                if (scen != null) scen.RecordLairSurvey(l.def, who);
                 ScreenMessages.PostScreenMessage("<color=#C8B08A>" + who + " sketches the inside of the " + l.def.displayName + ".</color>", 5f, ScreenMessageStyle.UPPER_CENTER);
                 if (KSP.UI.Screens.MessageSystem.Instance != null)
                     KSP.UI.Screens.MessageSystem.Instance.AddMessage(new KSP.UI.Screens.MessageSystem.Message("Lair surveyed: " + l.def.displayName,
@@ -116,14 +157,24 @@ namespace Xenobiology
                 "Measurements and sketches from inside the " + l.def.displayName + ". " + l.def.description);
         }
 
+        [KSPEvent(guiActive = true, guiName = "Take from the Hoard", active = false)]
+        public void TakeFromHoard()
+        {
+            if (!vessel.isEVA) return;
+            LairInstance l = DragonHoard.Near(vessel);
+            if (l == null) { ScreenMessages.PostScreenMessage("There is no treasure within reach.", 3f, ScreenMessageStyle.UPPER_CENTER); return; }
+            DragonHoard.Take(l, vessel, part);
+        }
+
         // ------------------------------------------------------------------ specimens
 
-        const float CaptureRange = 40f, ContainerRange = 150f;
+        const float CaptureRange = 40f, ContainerRange = 150f, SedatedCaptureRange = 150f;
 
-        static ModuleXenoContainment NearestContainer(Vessel me, out double dist)
+        /// <summary>The nearest containment unit, preferring one that will take this species.</summary>
+        static ModuleXenoContainment NearestContainer(Vessel me, LifeformDef forDef, out double dist)
         {
             dist = double.MaxValue;
-            ModuleXenoContainment best = null;
+            ModuleXenoContainment best = null; bool bestFits = false;
             Vector3d p = me.GetWorldPos3D();
             foreach (Vessel v in FlightGlobals.VesselsLoaded)
             {
@@ -133,7 +184,8 @@ namespace Xenobiology
                     var m = pt.FindModuleImplementing<ModuleXenoContainment>();
                     if (m == null) continue;
                     double d = (pt.transform.position - (Vector3)p).magnitude;
-                    if (d < dist) { dist = d; best = m; }
+                    bool fits = forDef != null && d <= ContainerRange && m.WhyNot(forDef) == null;
+                    if ((fits && !bestFits) || (fits == bestFits && d < dist)) { dist = d; best = m; bestFits = fits; }
                 }
             }
             return best;
@@ -148,9 +200,10 @@ namespace Xenobiology
             Vector3d me = vessel.GetWorldPos3D();
             foreach (var c in sp.Creatures)
             {
-                if (c == null || c.state == CreatureState.Underground || c.Ridden || c.lair != null) continue;
+                if (c == null || c.state == CreatureState.Underground || c.Ridden || c.lair != null || c.zooPen != null) continue;
                 double d = (c.WorldPos - me).magnitude;
-                if (d <= CaptureRange && d < dist) { dist = d; best = c; }
+                double reach = c.Subdued ? SedatedCaptureRange : CaptureRange;        // a sleeping or netted animal can be carried over
+                if (d <= reach && (best == null || (c.Subdued && !best.Subdued) || (c.Subdued == best.Subdued && d < dist))) { dist = d; best = c; }
             }
             return best;
         }
@@ -163,7 +216,12 @@ namespace Xenobiology
             double dc, dk;
             CreatureController c = NearestCatchable(out dk);
             if (c == null) { ScreenMessages.PostScreenMessage("Nothing close enough to catch (within " + CaptureRange + " m).", 3f, ScreenMessageStyle.UPPER_CENTER); return; }
-            ModuleXenoContainment box = NearestContainer(vessel, out dc);
+            if (c.Dangerous && !c.Sedated)
+            {
+                ScreenMessages.PostScreenMessage("The " + c.def.displayName + " is far too dangerous to handle awake. Sedate it first (tranquilizer darts).", 5f, ScreenMessageStyle.UPPER_CENTER);
+                return;
+            }
+            ModuleXenoContainment box = NearestContainer(vessel, c.def, out dc);
             if (box == null || dc > ContainerRange)
             {
                 ScreenMessages.PostScreenMessage("No CO-Z Containment Unit within " + ContainerRange + " m to put it in.", 4f, ScreenMessageStyle.UPPER_CENTER);
@@ -171,7 +229,7 @@ namespace Xenobiology
             }
             string why = box.WhyNot(c.def);
             if (why != null) { ScreenMessages.PostScreenMessage(why, 5f, ScreenMessageStyle.UPPER_CENTER); return; }
-            if (c.state == CreatureState.Flee && UnityEngine.Random.value < 0.5f)
+            if (!c.Subdued && c.state == CreatureState.Flee && UnityEngine.Random.value < 0.5f)
             {
                 c.Startle(UnityEngine.Random.Range(0f, 360f));
                 ScreenMessages.PostScreenMessage("The " + c.def.displayName + " slips away. Try again when it calms down.", 3f, ScreenMessageStyle.UPPER_CENTER);
@@ -181,6 +239,7 @@ namespace Xenobiology
             string biomeDisplay = ScienceUtil.GetBiomedisplayName(c.body, c.biome);
             if (XenoScenario.Instance != null) XenoScenario.Instance.RecordObservation(c.def, who, biomeDisplay);
             box.Store(c, who);
+            if (XenoScenario.Instance != null) XenoScenario.Instance.RecordCapture(c.def, who);
             sp.Creatures.Remove(c);
             UnityEngine.Object.Destroy(c.gameObject);
             ScreenMessages.PostScreenMessage("<color=#7CFC9A>" + who + " coaxes the " + c.def.displayName + " into the " + box.part.partInfo.title + ".</color>", 4f, ScreenMessageStyle.UPPER_CENTER);
@@ -337,8 +396,12 @@ namespace Xenobiology
 
             double dcap; CreatureController catchable = NearestCatchable(out dcap);
             Events["CaptureSpecimen"].active = catchable != null;
+            if (pistolCooldown > 0f) pistolCooldown -= 0.5f;
+            Events["ReloadPistol"].active = vessel.isEVA && pistolDarts < XenoDartPacks.DartsPerPack && XenoDartPacks.Count(vessel) > 0;
+            Events["FirePistol"].active = vessel.isEVA && pistolDarts > 0 && sp.Creatures.Any(x => x != null && !x.Sedated && x.zooPen == null && (x.WorldPos - vessel.GetWorldPos3D()).magnitude < PistolRange);
             if (catchable != null) Events["CaptureSpecimen"].guiName = "Capture " + (XenoScenario.Instance != null && XenoScenario.Instance.IsDiscovered(catchable.def) ? catchable.def.displayName : "Lifeform");
             Events["SurveyLair"].active = LairManager.Instance != null && LairManager.Instance.InsideOf(vessel) != null;
+            Events["TakeFromHoard"].active = vessel.isEVA && DragonHoard.Near(vessel) != null;
         }
     }
 

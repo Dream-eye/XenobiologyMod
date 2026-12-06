@@ -1192,7 +1192,7 @@ namespace Xenobiology
                 if (leafMat != null && leafMat.HasProperty("_TintColor"))
                 {   // light on the leaves: sun height above the horizon, dim under the canopy
                     Vector3d p = lair.body.GetWorldSurfacePosition(lair.lat, lair.lon, 0);
-                    double sun = Planetarium.fetch != null && Planetarium.fetch.Sun != null ? Vector3d.Dot(lair.body.GetSurfaceNVector(lair.lat, lair.lon), (Planetarium.fetch.Sun.position - p).normalized) : 1;
+                    CelestialBody star = Geo.StarOf(lair.body); double sun = star != null ? Vector3d.Dot(lair.body.GetSurfaceNVector(lair.lat, lair.lon), (star.position - p).normalized) : 1;
                     float k = Mathf.Lerp(0.08f, 0.42f, Mathf.Clamp01((float)sun * 2.5f + 0.1f));
                     leafMat.SetColor("_TintColor", new Color(k, k * 0.97f, k * 0.92f, 0.5f));
                 }

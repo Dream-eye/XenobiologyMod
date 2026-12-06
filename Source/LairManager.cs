@@ -43,6 +43,21 @@ namespace Xenobiology
             return best;
         }
 
+        /// <summary>The nearest loaded lair (by its centre) within maxDist of the vessel.</summary>
+        public LairInstance NearestLoaded(Vessel v, double maxDist)
+        {
+            if (v == null) return null;
+            LairInstance best = null; double bd = maxDist;
+            Vector3d p = v.GetWorldPos3D();
+            foreach (var l in live.Values)
+            {
+                if (l == null || l.body != v.mainBody) continue;
+                double d = ((Vector3d)l.transform.position - p).magnitude;
+                if (d < bd) { bd = d; best = l; }
+            }
+            return best;
+        }
+
         /// <summary>The loaded lair whose interior contains this vessel, if any.</summary>
         public LairInstance InsideOf(Vessel v)
         {
@@ -84,6 +99,7 @@ namespace Xenobiology
                 if (d.clearScatters) ParallaxCompat.ClearAround(d.celestialBody, d.name, rec.lat, rec.lon, d.scatterClearRadius > 0 ? d.scatterClearRadius : d.footprint * 1.5, v);
                 Vector3d site = v.mainBody.GetWorldSurfacePosition(rec.lat, rec.lon, Geo.Terrain(v.mainBody, rec.lat, rec.lon));
                 double dist = (v.GetWorldPos3D() - site).magnitude;
+                if (d.clearScatters && dist < 8000 && (++scatterTick % 4) == 0) ParallaxCompat.Refresh(d.celestialBody, d.name, dist < 400 && diagnosed.Add(d.name));   // quads built before the mask
 
                 if (!rec.discovered && dist < d.discoverRange && v.altitude < 25000)
                 {
@@ -113,6 +129,8 @@ namespace Xenobiology
         // ------------------------------------------------------------------ anomalies
 
         bool anomaliesDone;
+        int scatterTick;
+        readonly System.Collections.Generic.HashSet<string> diagnosed = new System.Collections.Generic.HashSet<string>();
         readonly HashSet<string> landmarkAnomalies = new HashSet<string>();
 
         /// <summary>Every lair (on every body) and every sited landmark is listed as a surface anomaly,
@@ -446,7 +464,7 @@ namespace Xenobiology
         double entranceZ, denZ;
         Animation[] anims;
         Light[] lights;
-        bool lightsOn = true;
+        int lightKey = -1;
         int door = -1;            // -1 unknown, 0 closed, 1 open
         public CreatureController resident;
         public XenoForest forest;
@@ -479,13 +497,14 @@ namespace Xenobiology
             go.transform.rotation = Quaternion.LookRotation(fwd, up);
             Transform parent = b.pqsController != null ? b.pqsController.transform : b.transform;
             go.transform.SetParent(parent, true);
+            LairConform.Attach(L, go);                       // conform*/snap* children follow the terrain (LairConform.cs)
 
             L.anims = go.GetComponentsInChildren<Animation>(true);
             // point lights are expensive in KSP's forward renderer (every lit object is drawn again per light): no
             // shadows, and they only switch on when someone is close enough to be inside or at the mouth
             L.lights = go.GetComponentsInChildren<Light>(true);
             foreach (Light lt in L.lights) { lt.shadows = LightShadows.None; lt.renderMode = LightRenderMode.Auto; }
-            L.SetLights(false);
+            L.SetLights(false, false);
             foreach (Animation a in L.anims) { a.playAutomatically = false; a.cullingType = AnimationCullingType.AlwaysAnimate; }
             L.InitAmbient(go);
             L.PlaceFossils(go);
@@ -556,11 +575,17 @@ namespace Xenobiology
             }
         }
 
-        void SetLights(bool on)
+        /// <summary>
+        /// near: a vessel is within the light range. allowed: outdoor lights may be on (night, or lights not night-only).
+        /// Lights whose object name starts with "indoor" (building interiors) burn day and night while someone is near.
+        /// </summary>
+        void SetLights(bool near, bool allowed)
         {
-            if (on == lightsOn || lights == null) return;
-            lightsOn = on;
-            foreach (Light lt in lights) if (lt != null) lt.enabled = on;
+            int key = (near ? 1 : 0) | (allowed ? 2 : 0);
+            if (key == lightKey || lights == null) return;
+            lightKey = key;
+            foreach (Light lt in lights)
+                if (lt != null) lt.enabled = near && (allowed || lt.gameObject.name.StartsWith("indoor", StringComparison.OrdinalIgnoreCase));
         }
 
         // ------------------------------------------------------------------ ambient motion: swaying fans, breathing glow
@@ -700,7 +725,7 @@ namespace Xenobiology
                 dayShown = day ? 1 : 0;
                 foreach (var g in dayOnly) if (g != null) g.SetActive(day);
             }
-            SetLights(dist < XenoSettings.LairLightRange && (!def.lightsNightOnly || !day));
+            SetLights(dist < XenoSettings.LairLightRange, !def.lightsNightOnly || !day);
             var sp = XenoSpawner.Instance;
             if (def.residentDef != null && sp != null)
             {
@@ -714,6 +739,8 @@ namespace Xenobiology
             }
             if (resident == null) SetDoor(day);
 
+            ReportWatched();
+            if (dist > def.residentRange * 1.25 && (flockSpawned || flockDone != null)) ReleaseFlocks(sp);
             if (forest != null && !forest.Ready) return;      // spots aren't known until the forest is laid out
             if (!flockSpawned && sp != null && day && dist < def.residentRange && def.flockDef != null)
             {
@@ -721,6 +748,7 @@ namespace Xenobiology
                 int n = UnityEngine.Random.Range(def.flockMin, def.flockMax + 1);
                 if (n > 0) sp.SpawnGroup(def.flockDef, body, penLat, penLon, n);
             }
+            if (sp != null && def.nightAbandoned && def.flocks.Count > 0) NightAbandon(sp, day);
             if (sp != null && dist < def.residentRange && def.flocks.Count > 0)
             {
                 if (flockDone == null) flockDone = new bool[def.flocks.Count];
@@ -731,6 +759,15 @@ namespace Xenobiology
                     // each visitor arrives at its own time of day (owls at night, the rest by day)
                     var at = f.def.activeTime;
                     if ((at == ActivityTime.Day && !day) || (at == ActivityTime.Night && day)) continue;
+                    bool folk = XenoLanguages.All.Values.Any(ld => ld.SpokenBy(f.def));
+                    if (def.nightAbandoned && folk && !day) continue;                  // nobody stays the night
+                    if (def.nightAbandoned && folk && sawNight)
+                    {   // mornings: the townsfolk drift in along the road in ones and twos, not as one crowd
+                        if (arriveAt == null || arriveAt.Length != def.flocks.Count) arriveAt = new float[def.flocks.Count];
+                        if (arriveAt[fi] <= 0f) arriveAt[fi] = Time.time + UnityEngine.Random.Range(0f, 75f);
+                        if (Time.time < arriveAt[fi]) continue;
+                        arriveAt[fi] = 0f;
+                    }
                     flockDone[fi] = true;
                     int k = UnityEngine.Random.Range(f.min, f.max + 1);
                     if (k <= 0) continue;
@@ -740,20 +777,67 @@ namespace Xenobiology
                     else if (!string.IsNullOrEmpty(f.at) && (tt = FindChild(f.at)) != null) { la = body.GetLatitude(tt.position); lo = body.GetLongitude(tt.position); }
                     float a = UnityEngine.Random.Range(0f, Mathf.PI * 2f), r = UnityEngine.Random.Range(0f, f.spread);
                     Geo.Offset(body, ref la, ref lo, Math.Cos(a) * r, Math.Sin(a) * r);
-                    var made = sp.SpawnGroup(f.def, body, la, lo, k);
-                    if (f.leash > 0) foreach (var c in made) { c.homeLat = la; c.homeLon = lo; c.homeRadius = f.leash; }
+                    bool walkIn = def.nightAbandoned && folk && sawNight;                  // morning: they come in along the road
+                    double sla = la, slo = lo;
+                    if (walkIn) { sla = entranceLat; slo = entranceLon; Geo.Offset(body, ref sla, ref slo, Math.Cos(a) * 4, Math.Sin(a) * 4); }
+                    var made = sp.SpawnGroup(f.def, body, sla, slo, k, f.variant);
+                    XenoLog.Info(string.Format("Lair {0}: {1} x {2}{3} at {4}", def.name, made.Count, f.def.name,
+                        string.IsNullOrEmpty(f.variant) ? "" : " (" + f.variant + ")", string.IsNullOrEmpty(f.at) ? "pen" : f.at));
+                    foreach (var c in made) { c.homeLair = this; if (c.IsVillager) c.SettleIndoors(); }
+                    if (!string.IsNullOrEmpty(f.variant) && f.variant.Contains("merchant")) foreach (var c in made) watch.Add(new KeyValuePair<CreatureController, string>(c, f.at));
+                    if (f.leash > 0 || walkIn) foreach (var c in made) { c.homeLat = la; c.homeLon = lo; c.homeRadius = f.leash > 0 ? f.leash : 8f; }
                 }
             }
         }
 
-        Transform FindChild(string n) { foreach (Transform c in GetComponentsInChildren<Transform>(true)) if (c.name == n) return c; return null; }
+        bool sawNight, evacuated;
+        float[] arriveAt;
+
+        /// <summary>A town nobody sleeps in (the salt-works): at dusk every townsperson walks out to the entrance
+        /// (the road home) and is gone; next morning they come back in along the same road.</summary>
+        void NightAbandon(XenoSpawner sp, bool day)
+        {
+            if (day) { evacuated = false; return; }
+            sawNight = true;
+            if (evacuated) return;
+            evacuated = true;
+            int n = 0;
+            foreach (var c in sp.Creatures)
+                if (c != null && c.homeLair == this && c.IsVillager) { c.LeaveTown(entranceLat, entranceLon, UnityEngine.Random.Range(0f, 40f)); n++; }
+            if (flockDone != null)
+                for (int i = 0; i < def.flocks.Count; i++)
+                    if (def.flocks[i].def != null && XenoLanguages.All.Values.Any(ld => ld.SpokenBy(def.flocks[i].def))) flockDone[i] = false;
+            if (n > 0) XenoLog.Info("Lair " + def.name + ": dusk - " + n + " townsfolk head home along the road");
+        }
+
+        // one-off report on stall-keepers 15 s after they arrive (where are they, are they standing on something?)
+        readonly List<KeyValuePair<CreatureController, string>> watch = new List<KeyValuePair<CreatureController, string>>();
+        float watchAt = -1f;
+        void ReportWatched()
+        {
+            if (watch.Count == 0) return;
+            if (watchAt < 0f) { watchAt = Time.time + 15f; return; }
+            if (Time.time < watchAt) return;
+            foreach (var kv in watch)
+            {
+                var c = kv.Key;
+                if (c == null) { XenoLog.Info("Lair " + def.name + ": the " + kv.Value + " keeper is gone (despawned)"); continue; }
+                Transform t = FindChild(kv.Value);
+                double off = t != null ? (c.WorldPos - (Vector3d)t.position).magnitude : -1;
+                XenoLog.Info(string.Format("Lair {0}: {1} keeper ({2}) is {3:F1} m from its spot, {4:F2} m above the PQS ground, state {5}",
+                    def.name, kv.Value, c.VariantName, off, c.GroundGap, c.state));
+            }
+            watch.Clear();
+        }
+
+        public Transform FindChild(string n) { foreach (Transform c in GetComponentsInChildren<Transform>(true)) if (c.name == n) return c; return null; }
 
         void SpawnResident(XenoSpawner sp, bool day)
         {
             double la, lo;
             if (def.residentDef.sessile)
             {   // a fixed colony (e.g. glowworms) lives in the den day and night and never wanders out
-                resident = sp.Spawn(def.residentDef, body, denLat, denLon);
+                resident = sp.Spawn(def.residentDef, body, denLat, denLon, def.residentVariant);
                 if (resident == null) return;
                 resident.lair = this;
                 resident.gameObject.name = "Xeno_" + def.residentDef.name + "_resident" + (serial++);
@@ -768,10 +852,11 @@ namespace Xenobiology
                 Geo.Offset(body, ref la, ref lo, Math.Cos(a) * r, Math.Sin(a) * r);
             }
             else { la = denLat; lo = denLon; }
-            resident = sp.Spawn(def.residentDef, body, la, lo);
+            resident = sp.Spawn(def.residentDef, body, la, lo, def.residentVariant);
             if (resident == null) return;
             resident.lair = this;
             resident.gameObject.name = "Xeno_" + def.residentDef.name + "_resident" + (serial++);
+            if (resident.IsVillager) resident.SettleIndoors();
             if (!day)
             {
                 resident.ResetGround(Geo.Terrain(body, la, lo));   // inside the hill: don't let the first ground ray land on the roof
@@ -782,9 +867,27 @@ namespace Xenobiology
             else SetDoor(true, door < 0);
         }
 
+        /// <summary>The visitor has gone: take the lair's groups (townsfolk, herds) off the map and re-arm them, so they are
+        /// back at their places next time. (The spawner used to cull them at ~1.5 km while the lair stayed loaded, and the
+        /// groups were never re-spawned: empty market stalls.)</summary>
+        void ReleaseFlocks(XenoSpawner sp)
+        {
+            int n = 0;
+            if (sp != null)
+                for (int i = sp.Creatures.Count - 1; i >= 0; i--)
+                {
+                    var c = sp.Creatures[i];
+                    if (c == null || c.homeLair != this || c.Ridden) continue;
+                    sp.Creatures.RemoveAt(i); Destroy(c.gameObject); n++;
+                }
+            flockSpawned = false; flockDone = null; arriveAt = null; watch.Clear();
+            if (n > 0) XenoLog.Info("Lair " + def.name + ": " + n + " townsfolk/animals stood down until a visitor returns");
+        }
+
         void OnDestroy()
         {
             var spn = XenoSpawner.Instance;
+            ReleaseFlocks(spn);
             foreach (var fs in fossils) if (fs != null) { if (spn != null) spn.Sites.Remove(fs.siteId); Destroy(fs.gameObject); }
             if (glowMats != null)                                       // the materials are shared with the prefab: put them back
                 for (int i = 0; i < glowMats.Length; i++) if (glowMats[i] != null) glowMats[i].SetColor("_EmissiveColor", glowBase[i]);

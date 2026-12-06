@@ -59,10 +59,12 @@ namespace Xenobiology
         float flybyCooldown;
         CreatureAudio audio;
         public LairInstance lair;            // set for a lair's unique resident
+        public LairInstance homeLair;        // set for creatures spawned by a lair's FLOCK
+        public string variant = "";          // MODEL variant (an Aveinai's role: farmer, smith, warden...)
         public double homeLat, homeLon; public float homeRadius;   // > 0: wanders back toward home when it strays further than this
         float roarCooldown, throwCooldown;
         bool thrown;
-        double HeadroomM { get { return 4.0 + def.size * 0.08; } }   // ground ray starts this far above the last ground (so roofs/overhangs don't capture it)
+        double HeadroomM { get { return IsVillager ? 1.6 : 4.0 + def.size * 0.08; } }   // townsfolk walk under awnings and low ceilings   // ground ray starts this far above the last ground (so roofs/overhangs don't capture it)
 
         public Vector3d WorldPos { get { return body.GetWorldSurfacePosition(lat, lon, alt); } }
         public bool Ridden { get { return rider != null; } }
@@ -103,6 +105,7 @@ namespace Xenobiology
             if (IsFlyer) stamina = d.flight.flapStamina;
             if (d.sleep != null && IsSleepTime()) { state = CreatureState.Sleep; stateTimer = 9999f; }
             InitLod();
+            InitCombat();
             Place();
         }
 
@@ -135,6 +138,7 @@ namespace Xenobiology
 
         bool HabitatAllows(double terrain)
         {
+            if (zooPen != null) return true;            // the enclosure decides where a zoo resident may go
             switch (def.habitat)
             {
                 case Habitat.Ground:
@@ -149,6 +153,7 @@ namespace Xenobiology
         {
             if (def.sleep == null) return false;
             bool day = Geo.IsDaylight(body, lat, lon);
+            if (zooPen != null && zooPen.reversedLight) day = !day;       // the Night House swaps day and night
             return (def.sleep.sleepsAt == ActivityTime.Night && !day) || (def.sleep.sleepsAt == ActivityTime.Day && day);
         }
 
@@ -165,6 +170,7 @@ namespace Xenobiology
                 Vessel v = loaded[i];
                 if (v == null || v.mainBody != body || v.vesselType == VesselType.Debris || v.vesselType == VesselType.Flag || v.vesselType == VesselType.SpaceObject) continue;
                 if (MountController.IsRiding(v)) continue;   // a kerbal on a creature's back is part of the herd, more or less
+                if (zooPen != null && !zooPen.ContainsWorld(v.GetWorldPos3D(), 1.5)) continue;   // zoo animals ignore visitors outside the fence
                 double d = (v.GetWorldPos3D() - me).magnitude;
                 if (d < dist) { dist = d; threatVessel = v; }
             }
@@ -185,7 +191,7 @@ namespace Xenobiology
             attackHit = false;
         }
 
-        bool InAction { get { return state == CreatureState.Takeoff || state == CreatureState.Landing || state == CreatureState.Attack || state == CreatureState.Burrow || state == CreatureState.Emerge || state == CreatureState.Roar || state == CreatureState.Throw || state == CreatureState.Leap || state == CreatureState.Burst; } }
+        bool InAction { get { return state == CreatureState.Takeoff || state == CreatureState.Landing || state == CreatureState.Attack || state == CreatureState.Burrow || state == CreatureState.Emerge || state == CreatureState.Roar || state == CreatureState.Throw || state == CreatureState.Leap || state == CreatureState.Burst || state == CreatureState.Grab || state == CreatureState.Hold; } }
 
         void StartTakeoff()
         {
@@ -254,6 +260,12 @@ namespace Xenobiology
                 case CreatureState.Burst:
                     UpdateBurst(p);
                     break;
+                case CreatureState.Grab:
+                    UpdateGrab(p);
+                    break;
+                case CreatureState.Hold:
+                    UpdateHold(p, dt);
+                    break;
             }
         }
 
@@ -264,6 +276,7 @@ namespace Xenobiology
             foreach (Vessel v in FlightGlobals.VesselsLoaded)
             {
                 if (v == null || v == rider || MountController.IsRiding(v) || v.mainBody != body) continue;
+                if (def.attack.partDamage > 0f && BiteVessel(v, me)) continue;   // biters chew on the nearest part (CreatureCombat.cs)
                 if (!v.isEVA && def.size < 10f) continue;          // only giants bother with vessels
                 Vector3d d = v.GetWorldPos3D() - me;
                 if (d.magnitude > def.attack.range) continue;
@@ -393,7 +406,8 @@ namespace Xenobiology
             if (state == CreatureState.Underground) { UpdateUnderground(dt); return; }
             if (def.sessile) { ThinkSessile(dt, threat, tDist); return; }
             if (leapCooldown > 0f) leapCooldown -= dt;
-            if (def.light != null && ThinkProvoked(dt)) return;
+            if ((def.light != null || provokedTimer > 0f) && ThinkProvoked(dt)) return;
+            if (IsVillager) { ThinkVillager(dt, threat, tDist, tBearing); return; }
             if (roarCooldown <= 0f && def.roar != null && threat && tDist < def.roar.range && state != CreatureState.Sleep && !airborne)
             {   // giants with a ROAR bellow at whatever comes close, and nearby wildlife scatters
                 roarCooldown = def.roar.cooldown; targetHeading = tBearing; speed = 0f; targetSpeed = 0f;
@@ -411,7 +425,7 @@ namespace Xenobiology
                 {
                     Enter(CreatureState.Alert); stateTimer = Rand(2f, 4f);
                     if (threat) targetHeading = tBearing;
-                    if (threat && def.attack != null && tDist < def.attack.range) StartAttack();
+                    if (threat && def.attack != null && !def.attack.onlyWhenProvoked && tDist < def.attack.range) StartAttack();
                 }
                 return;
             }
@@ -468,11 +482,12 @@ namespace Xenobiology
                     targetHeading = tBearing;
                     targetSpeed = 0f;
                     break;
-                case CreatureState.Approach:
-                    targetHeading = tBearing;
+                case CreatureState.Approach:     // closing in on its own flank, straightening up near the intruder
+                    targetHeading = tBearing + FlankSide * 45f * Mathf.Clamp01((float)((tDist - def.fleeDistance) / Math.Max(10.0, def.alertDistance)));
                     targetSpeed = def.speed * 0.8f;
                     break;
                 default:
+                    if (def.hunt != null && ThinkHunt(dt)) break;                   // predators (CreatureHunt.cs)
                     if (IsFlyer && leader != null && leader != this && leader.def == def && (leader.airborne || leader.state == CreatureState.Takeoff))
                     {   // flocks: lift off a moment after the leader, heading the same way
                         if (rng.NextDouble() < dt * 2.5) { targetHeading = leader.heading; StartTakeoff(); return; }
@@ -521,6 +536,10 @@ namespace Xenobiology
             state = CreatureState.Glide;
             glideTimer -= dt;
             targetSpeed = f.cruiseSpeed;
+            bool follower = leader != null && leader != this && leader.def == def && leader.airborne;
+            if (!follower && ThinkStoop(dt, threat && tDist < def.alertDistance, tDist)) return;   // CreatureFlight.cs
+            if (follower) { stoopPhase = 0; energyFlight = false; }
+            UpdateRidgeLift(dt);
             if (leader != null && leader != this && leader.def == def && leader.airborne && leader.state != CreatureState.Landing && (!threat || tDist > def.fleeDistance))
             {   // flock flight: hold a slot behind and beside the leader (a loose V), match its height, land when it lands
                 FlyInFormation(dt);
@@ -540,6 +559,7 @@ namespace Xenobiology
             if (ahead > alt - 10) { targetV = f.climbRate; targetHeading = heading + 40; }
             else if (!wantsDown && h < f.cruiseHeight * 0.6) targetV = f.climbRate * 0.8f;     // AI creatures may flap back up
             else targetV = wantsDown ? -f.sinkRate * 2.2f : -f.sinkRate;
+            if (!wantsDown) targetV += ridgeV;                                                   // riding the updraft
             vSpeed = Mathf.MoveTowards(vSpeed, targetV, 3f * dt);
             if (wantsDown && h < 2.0) Enter(CreatureState.Landing, f.landTime);
             if (body.ocean && groundAlt < 0 && wantsDown && h < 20 && !def.swims) { glideTimer = 10f; targetHeading = heading + 90; } // don't land on water (waterfowl do)
@@ -568,15 +588,23 @@ namespace Xenobiology
 
         void FollowLeader()
         {
+            // the slot turns with the leader (groupOffset is the spawn offset, read as behind/beside the leader's
+            // heading) and drifts slowly, so a herd moves as a loose changing cluster, not a rigid grid
             double ln = leader.lat, lo = leader.lon;
-            Geo.Offset(body, ref ln, ref lo, groupOffset.x, groupOffset.y);
+            if (gaitSeed < 0f) InitGait();
+            double lh = leader.heading * Geo.Deg2Rad;
+            float drift = 1f + 0.3f * (Mathf.PerlinNoise(gaitSeed + 5.7f, Time.time * 0.05f) - 0.5f) * 2f;
+            double fwd = -Math.Abs(groupOffset.x) * drift, side = groupOffset.y * drift;   // behind and beside
+            double sn = Math.Cos(lh) * fwd - Math.Sin(lh) * side, se = Math.Sin(lh) * fwd + Math.Cos(lh) * side;
+            Geo.Offset(body, ref ln, ref lo, sn, se);
             double n, e; Geo.Delta(body, lat, lon, ln, lo, out n, out e);
             double d = Math.Sqrt(n * n + e * e);
-            if (d < 1.5) { targetHeading = leader.heading; targetSpeed = leader.speed * 0.9f; }
+            float slot = Mathf.Max(2f, def.size * 1.2f);
+            if (d < slot) { targetHeading = leader.heading; targetSpeed = leader.speed * (0.8f + 0.2f * (float)(d / slot)); }
             else
             {
                 targetHeading = Math.Atan2(e, n) * Geo.Rad2Deg;
-                targetSpeed = Mathf.Min(def.fleeSpeed, (float)(leader.speed + d * 0.5));
+                targetSpeed = Mathf.Min(def.fleeSpeed, (float)(leader.speed + (d - slot) * 0.4));
             }
             if (leader.state == CreatureState.Flee) targetSpeed = Mathf.Max(targetSpeed, def.fleeSpeed);
         }
@@ -604,18 +632,8 @@ namespace Xenobiology
                 return;
             }
 
-            // gliding
-            var f = def.flight;
-            state = CreatureState.Glide;
-            float p = input.throttle;   // + dive, - pull up
-            float tgt = p > 0 ? Mathf.Lerp(f.cruiseSpeed, f.maxSpeed, p) : Mathf.Lerp(f.cruiseSpeed, f.minSpeed * 0.7f, -p);
-            targetSpeed = tgt;
-            float sink = f.sinkRate * (p > 0 ? 1f + 2.5f * p : 1f - 0.6f * -p);
-            if (speed < f.minSpeed) sink += (f.minSpeed - speed) * 1.2f;    // stall
-            vSpeed = Mathf.MoveTowards(vSpeed, -sink, 4f * dt);
-            targetHeading = heading + input.turn * m.turnRate * 0.8f * dt;
-            if (input.jump && stamina >= 1f) { stamina -= 1f; vSpeed += f.flapImpulse; FlapPulse = 0.6f; }
-            if (HeightAboveGround < 1.6 && vSpeed <= 0.5f) Enter(CreatureState.Landing, f.landTime);
+            // gliding: energy flight, dives can build speed past maxSpeed (CreatureFlight.cs)
+            RideGlide(dt);
         }
 
         public float FlapPulse;   // >0 while a rider-triggered flap is playing (rig uses it)
@@ -630,13 +648,16 @@ namespace Xenobiology
                 float sw = def.swimSpeed > 0f ? def.swimSpeed : def.speed;
                 targetSpeed = Mathf.Min(targetSpeed, sw * (fleeing ? 1.6f : 1f));
             }
+            if (!airborne || state != CreatureState.Glide) { energyFlight = false; if (!airborne) stoopPhase = 0; }
             float accel = airborne ? 3f : (fleeing ? 6f : 2.5f);
-            speed = Mathf.MoveTowards(speed, targetSpeed, accel * dt);
+            if (NaturalSteering && Insectlike) accel = Mathf.Max(accel, def.speed * 3f);   // insects start and stop sharply
+            if (state == CreatureState.Landing) accel = Mathf.Max(accel, speed * 1.5f);    // a fast arrival still pulls up
+            if (!energyFlight) speed = Mathf.MoveTowards(speed, targetSpeed * PaceFactor(dt), accel * dt);   // else set by EnergyGlide
             float turnRate = airborne ? 50f : (fleeing ? 180f : (Ridden ? def.mount.turnRate : 70f));
             if (def.turnRate > 0f && !Ridden) turnRate = def.turnRate * (fleeing ? 2f : 1f);
-            double dh = Mathf.DeltaAngle((float)heading, (float)targetHeading);
+            if (NaturalSteering && Insectlike && def.turnRate <= 0f) turnRate *= 1.8f;
             if (Ridden) heading = (targetHeading + 360.0) % 360.0;
-            else heading = (heading + Mathf.Clamp((float)dh, -turnRate * dt, turnRate * dt) + 360.0) % 360.0;
+            else TurnToward(SteerHeading(dt), turnRate, dt);       // natural locomotion (CreatureLocomotion.cs)
             if (FlapPulse > 0) FlapPulse -= dt;
 
             if (Mathf.Abs(speed) > 0.01f)
@@ -646,7 +667,9 @@ namespace Xenobiology
                 Geo.Offset(body, ref nl, ref no, Math.Cos(heading * Geo.Deg2Rad) * step, Math.Sin(heading * Geo.Deg2Rad) * step);
                 Vector3 nrm; bool fresh;
                 double terr = ProbeTerrain(nl, no, airborne || def.habitat == Habitat.Air, out nrm, out fresh);
-                if (HabitatAllows(terr))
+                bool wall = !airborne && !Ridden && IsVillager && Lod == 0 && (terr - groundAlt > 0.6 || WallAhead(nl, no, step));
+                if (wall) blockedTimer = 1.5f;
+                if (!wall && HabitatAllows(terr))
                 {
                     lat = nl; lon = no; groundAlt = terr; if (!airborne && fresh) groundNormal = nrm;
                 }
@@ -703,6 +726,7 @@ namespace Xenobiology
                     {
                         alt = floor + 0.3;
                         if (vSpeed < 0) vSpeed = 0;
+                        if (energyFlight && gamma < 0f) gamma = 0f;
                         if (!Ridden && state == CreatureState.Glide && glideTimer <= 0f) Enter(CreatureState.Landing, def.flight.landTime);
                     }
                 }
@@ -763,11 +787,16 @@ namespace Xenobiology
             Quaternion rot = Quaternion.LookRotation(fwd, surfUp);
             if (def.habitat == Habitat.Air || airborne || state == CreatureState.Leap)
             {
-                float turnIn = Ridden ? input.turn * 30f : Mathf.Clamp(Mathf.DeltaAngle((float)heading, (float)targetHeading), -30f, 30f);
-                float pitch = airborne ? Mathf.Clamp(-vSpeed * 3f, -25f, 25f)
+                float bank = def.dragon != null ? dragonBank : 30f;
+                float turnIn = Ridden ? input.turn * (def.flight != null && airborne ? Mathf.Clamp(30f * Airspeed / Mathf.Max(1f, def.flight.cruiseSpeed), 25f, 55f) : 30f)
+                                      : Mathf.Clamp(Mathf.DeltaAngle((float)heading, (float)targetHeading), -bank, bank);
+                float pitch = def.dragon != null && airborne ? Mathf.Clamp(-Mathf.Atan2(vSpeed, Mathf.Max(8f, speed)) * Mathf.Rad2Deg, -55f, 55f)
+                            : airborne && energyFlight ? Mathf.Clamp(-gamma, -70f, 70f)          // nose along the flight path
+                            : airborne ? Mathf.Clamp(-vSpeed * 3f, -25f, 25f)
                             : state == CreatureState.Leap ? Mathf.Clamp(-Mathf.Atan2(vSpeed, Mathf.Max(1f, speed)) * Mathf.Rad2Deg, -60f, 60f) : 0f;
                 rot = rot * Quaternion.Euler(pitch, 0, -turnIn);
             }
+            rot = CorpseRotation(rot);
             transform.rotation = placed ? Quaternion.Slerp(transform.rotation, rot, Ridden ? 0.35f : 0.25f) : rot;
             placed = true;
         }
@@ -779,6 +808,7 @@ namespace Xenobiology
             float dt = Mathf.Min(Time.deltaTime, 0.1f);
             if (dt <= 0f) return;
             UpdateLod(dt);
+            if (UpdateCombat(dt)) return;                    // dead (corpse) or dying out (CreatureCombat.cs)
             if (!TickThisFrame(dt, out dt)) return;
             if (colonyHost != null && UpdateColonist(dt))
             {
@@ -793,12 +823,27 @@ namespace Xenobiology
                 return;
             }
             if (def.metamorph != null) CheckMetamorph(dt);
+            if (caughtBy != null || eatenTimer >= 0f) { UpdateCaught(dt); if (rig != null) rig.Animate(dt, 0f, CreatureState.Alert, false, 0f); return; }
+            if (def.dragon != null && lair != null && !Ridden)
+            {   // a lair's dragon flies its own flight model (CreatureDragon.cs)
+                ThinkDragon(dt);
+                MoveDragon(dt);
+                if (rig != null) rig.Animate(dt, speed, state, airborne, actionDuration);
+                if (effects != null) effects.Tick(this);
+                return;
+            }
             if (InAction) UpdateAction(dt);
             else if (Ridden) Ride(dt);
+            else if (ThinkConversation(dt)) { }             // talking to a kerbal (XenoLanguage.cs)
+            else if (caravan != null) ThinkRoad(dt);                 // walking a road with a caravan (XenoRoads.cs)
+            else if (ThinkCapture(dt)) { }                           // sedated or lured (CaptureParts.cs)
+            else if (zooPen != null) ThinkZoo(dt);                   // a zoo resident (CreatureZoo.cs)
             else if (lair != null && !def.sessile) ThinkResident(dt);
             else if (def.flyby != null) ThinkFlyby(dt);
             else Think(dt);
             Move(dt);
+            if (zooPen != null) ZooConstrain(dt);                       // stays inside its enclosure (CreatureZoo.cs)
+            if (def.grab != null || def.stomp != null) TickColossus(dt);   // CreatureColossus.cs
             input.jump = false; input.attack = false;
             if (rig != null) rig.Animate(dt, speed, state, airborne, actionDuration);
             if (effects != null) effects.Tick(this);

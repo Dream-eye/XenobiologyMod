@@ -38,7 +38,7 @@ namespace Xenobiology
             Creatures.Clear();
             foreach (var s in Sites.Values) if (s != null) Destroy(s.gameObject);
             Sites.Clear();
-            FeatureField.ClearAll();
+            FeatureField.ClearAll(); HiveField.ClearAll();
         }
 
         void Update()
@@ -66,7 +66,7 @@ namespace Xenobiology
             {
                 var c = Creatures[i];
                 if (c == null) { Creatures.RemoveAt(i); continue; }
-                if (c.Ridden || c.lair != null) continue;   // lair residents are managed by LairManager
+                if (c.Ridden || c.lair != null || c.homeLair != null || c.caravan != null || c.zooPen != null) continue;   // zoo residents belong to the Xenozoo   // lair residents, townsfolk and caravans are managed by their owners
                 if ((c.WorldPos - obs).magnitude > c.def.DespawnDistance) { Destroy(c.gameObject); Creatures.RemoveAt(i); }
             }
             foreach (var key in Sites.Keys.ToList())
@@ -77,6 +77,7 @@ namespace Xenobiology
             }
 
             try { FeatureField.Update(v, body, this); } catch (Exception e) { XenoLog.Error("Features: " + e); }
+            try { HiveField.Update(v, body); } catch (Exception e) { XenoLog.Error("Hives: " + e); }
 
             double height = Geo.HasSurface(body) ? v.altitude - Math.Max(body.ocean ? 0.0 : double.MinValue, v.terrainAltitude) : SkyGap(body, v.altitude);
             if (height > XenoSettings.MaxObserverAltitude) return;
@@ -89,7 +90,7 @@ namespace Xenobiology
 
             int cap = Mathf.RoundToInt(XenoSettings.MaxActiveCreatures * Mathf.Clamp(XenoSettings.DensityMultiplier * bio.spawnDensity, 0f, 3f));
             cap = Mathf.Min(cap, XenoSettings.MaxActiveCreatures * 2);
-            for (int attempt = 0; attempt < 4 && Load() < cap && Creatures.Count < XenoSettings.MaxCreatureObjects; attempt++)
+            for (int attempt = 0; attempt < 4 && Load() < cap && WildCount() < XenoSettings.MaxCreatureObjects; attempt++)
                 TrySpawnAround(v, body, bio);
             if (Time.time >= nextFarSpawn) { nextFarSpawn = Time.time + 20f; TryFarSpawn(v, body); }
         }
@@ -101,7 +102,7 @@ namespace Xenobiology
         {
             foreach (var l in XenoDatabase.SpeciesOn(body))
             {
-                if (l.spawnDistanceMax <= 0f || l.unique || l.colonyHost != null) continue;
+                if (l.spawnDistanceMax <= 0f || l.unique || l.colonyHost != null || XenoScenario.IsExtinct(l.name)) continue;
                 bool present = false;
                 foreach (var c in Creatures) if (c != null && c.def == l) { present = true; break; }
                 if (present || rng.NextDouble() > l.farSpawnChance * XenoSettings.DensityMultiplier) continue;
@@ -157,11 +158,15 @@ namespace Xenobiology
             SpawnGroup(pick, body, lat, lon);
         }
 
+        /// <summary>Creature objects that count against MaxCreatureObjects (hive swarmers have their own pool).</summary>
+        public int WildCount() { int n = 0; foreach (var c in Creatures) if (c != null && !c.def.swarm) n++; return n; }
+        public int SwarmCount() { int n = 0; foreach (var c in Creatures) if (c != null && c.def.swarm) n++; return n; }
+
         /// <summary>Spawn-cap load: members of big schools count a quarter each.</summary>
         float Load()
         {
             float n = 0f;
-            foreach (var c in Creatures) if (c != null) n += c.def.CapWeight;
+            foreach (var c in Creatures) if (c != null && c.zooPen == null) n += c.def.CapWeight;
             return n;
         }
 
@@ -175,7 +180,7 @@ namespace Xenobiology
             var list = new List<LifeformDef>();
             foreach (var l in XenoDatabase.SpeciesOn(body))
             {
-                if (l.unique || l.colonyHost != null || l.spawnDistanceMax > 0f || !l.LivesInBiome(biome)) continue;
+                if (l.unique || l.colonyHost != null || l.spawnDistanceMax > 0f || !l.LivesInBiome(biome) || XenoScenario.IsExtinct(l.name)) continue;
                 if (l.activeTime == ActivityTime.Day && !day) continue;
                 if (l.activeTime == ActivityTime.Night && day) continue;
                 switch (l.habitat)
@@ -220,13 +225,16 @@ namespace Xenobiology
             SpawnGroup(def, body, lat, lon, rng.Next(def.minGroup, def.maxGroup + 1));
         }
 
-        public List<CreatureController> SpawnGroup(LifeformDef def, CelestialBody body, double lat, double lon, int n)
+        public List<CreatureController> SpawnGroup(LifeformDef def, CelestialBody body, double lat, double lon, int n) { return SpawnGroup(def, body, lat, lon, n, null); }
+
+        public List<CreatureController> SpawnGroup(LifeformDef def, CelestialBody body, double lat, double lon, int n, string variants)
         {
             var made = new List<CreatureController>();
             CreatureController leader = null;
             // schools and herds count less against the spawn cap, but every animal still costs a skinned mesh:
             // never exceed the hard limit on creature objects (lair residents and colony members excepted)
-            if (def.colonyHost == null) n = Mathf.Min(n, Mathf.Max(1, XenoSettings.MaxCreatureObjects - Creatures.Count));
+            if (def.swarm) { int room = XenoCombat.MaxSwarmObjects - SwarmCount(); if (room <= 0) return made; n = Mathf.Min(n, room); }
+            else if (def.colonyHost == null) n = Mathf.Min(n, Mathf.Max(1, XenoSettings.MaxCreatureObjects - WildCount()));
             float spacing = def.groupSpread > 0f ? def.groupSpread : Mathf.Max(2f, def.size * 2.5f);
             for (int i = 0; i < n; i++)
             {
@@ -239,7 +247,7 @@ namespace Xenobiology
                     off = new Vector2(Mathf.Cos(a) * d, Mathf.Sin(a) * d);
                     Geo.Offset(body, ref la, ref lo, off.x, off.y);
                 }
-                var c = Spawn(def, body, la, lo);
+                var c = Spawn(def, body, la, lo, variants);
                 if (c == null) continue;
                 made.Add(c);
                 if (leader == null) leader = c;
@@ -248,18 +256,43 @@ namespace Xenobiology
             return made;
         }
 
-        public CreatureController Spawn(LifeformDef def, CelestialBody body, double lat, double lon)
+        public CreatureController Spawn(LifeformDef def, CelestialBody body, double lat, double lon) { return Spawn(def, body, lat, lon, null); }
+
+        /// <summary>One of the lifeform's MODEL variants: from the comma list `wanted` if given, else weighted random.</summary>
+        public ModelInfo PickModel(LifeformDef def, string wanted)
         {
+            if (def.variants.Count <= 1) return def.model;
+            List<ModelInfo> pool = def.variants;
+            if (!string.IsNullOrEmpty(wanted))
+            {
+                var names = wanted.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                var sel = new List<ModelInfo>();
+                foreach (string nm in names) foreach (var m in def.variants) if (string.Equals(m.variant, nm.Trim(), StringComparison.OrdinalIgnoreCase)) sel.Add(m);
+                if (sel.Count > 0) pool = sel;
+            }
+            float tot = 0f; foreach (var m in pool) tot += Mathf.Max(0f, m.weight);
+            double r = rng.NextDouble() * tot;
+            foreach (var m in pool) { r -= Mathf.Max(0f, m.weight); if (r <= 0) return m; }
+            return pool[pool.Count - 1];
+        }
+
+        string pickedVariant;
+        public CreatureController Spawn(LifeformDef def, CelestialBody body, double lat, double lon, string variants)
+        {
+            pickedVariant = null;
             string objName = "Xeno_" + def.name + "_" + (serial++);
             GameObject go = null;
             try
             {
-                if (def.model != null) go = ModelRig.Build(def, def.model, objName);
+                ModelInfo mi = PickModel(def, variants);
+                pickedVariant = mi != null ? mi.variant : null;
+                if (mi != null) go = ModelRig.Build(def, mi, objName);
                 if (go == null) go = ProceduralRig.Build(def, objName);
             }
             catch (Exception e) { XenoLog.Error("Failed to build " + def.name + ": " + e); if (go != null) Destroy(go); return null; }
 
             var c = go.AddComponent<CreatureController>();
+            c.variant = pickedVariant ?? "";
             c.Init(def, body, lat, lon, rng.Next());
             Creatures.Add(c);
             XenoLog.Dbg("Spawned " + def.name + " at " + lat.ToString("F4") + "," + lon.ToString("F4"));

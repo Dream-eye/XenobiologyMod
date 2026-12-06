@@ -54,15 +54,24 @@ namespace Xenobiology
     public class ModelInfo
     {
         public string path;
+        public string variant = "";      // name used by FLOCK/residentVariant to ask for this model
+        public float weight = 1f;        // random-pick weight among a lifeform's variants
         public float scale = 1f;
         public Vector3 rotationOffset = Vector3.zero;   // euler degrees, to fix exporter axes
         public Vector3 positionOffset = Vector3.zero;
         public string idleAnim, moveAnim, fleeAnim, alertAnim, sleepAnim, glideAnim, takeoffAnim, landAnim, attackAnim, digAnim, emergeAnim, diveAnim, screechAnim, roarAnim, throwAnim, leapAnim, burstAnim;
+        public string grabAnim, holdAnim;  // GRAB: the claw strike (null = attackAnim) and the hold, looped (null = alertAnim)
+        public string dieAnim;             // HEALTH: played once on death and held on its last frame, instead of freezing and rolling over
+        public float dieTime = 1.2f;       // seconds the death clip takes
         public string flapAnim;            // Flyer: played instead of glideAnim while climbing or fleeing in the air (null = glideAnim)
         public string swimAnim, floatAnim; // swims: paddling / resting on the water (null = moveAnim / idleAnim)
         public float swimAnimSpeed = 0f;   // m/s at which swimAnim plays at 1x
         public float moveAnimSpeed = 0f;   // ground speed (m/s) at which moveAnim plays at 1x; 0 = always 1x
         public float fleeAnimSpeed = 0f;   // same for fleeAnim
+        public bool collide = false;       // fossils/landmarks: give every mesh a static MeshCollider (Local Scenery layer)
+                                           // so vessels land on it and Kerbals can walk on it
+        public float translucent = 0f;     // jellies and gas bags: 0 = opaque, otherwise the body's opacity (0.3-0.8); a
+                                           // glow texture is kept as an additive pass on top
 
         public static ModelInfo Parse(ConfigNode n)
         {
@@ -70,6 +79,7 @@ namespace Xenobiology
             var m = new ModelInfo();
             m.path = n.GetValue("path");
             if (string.IsNullOrEmpty(m.path)) return null;
+            m.variant = n.GetValue("variant") ?? ""; n.TryGetValue("weight", ref m.weight);
             n.TryGetValue("scale", ref m.scale);
             n.TryGetValue("rotationOffset", ref m.rotationOffset);
             n.TryGetValue("positionOffset", ref m.positionOffset);
@@ -90,12 +100,16 @@ namespace Xenobiology
             m.throwAnim = n.GetValue("throwAnim");
             m.leapAnim = n.GetValue("leapAnim");
             m.burstAnim = n.GetValue("burstAnim");
+            m.grabAnim = n.GetValue("grabAnim"); m.holdAnim = n.GetValue("holdAnim");
+            m.dieAnim = n.GetValue("dieAnim"); n.TryGetValue("dieTime", ref m.dieTime);
             m.flapAnim = n.GetValue("flapAnim");
             m.swimAnim = n.GetValue("swimAnim");
             m.floatAnim = n.GetValue("floatAnim") ?? m.swimAnim;
             n.TryGetValue("swimAnimSpeed", ref m.swimAnimSpeed);
             n.TryGetValue("moveAnimSpeed", ref m.moveAnimSpeed);
             n.TryGetValue("fleeAnimSpeed", ref m.fleeAnimSpeed);
+            n.TryGetValue("translucent", ref m.translucent);
+            n.TryGetValue("collide", ref m.collide);
             return m;
         }
     }
@@ -111,6 +125,13 @@ namespace Xenobiology
         public float cruiseHeight = 40f;       // AI tries to stay about this high above the ground
         public float flapImpulse = 6f;         // rider: vertical speed added by one flap
         public int flapStamina = 4;            // rider: flaps available before landing to rest
+        // diving (see CreatureFlight.cs). diveSpeed > maxSpeed lets a dive build speed past maxSpeed:
+        public float diveSpeed = 0f;           // terminal airspeed in a full dive; 0 = maxSpeed (no overspeed), AI never stoops
+        public float diveAngle = 55f;          // steepest dive, degrees below the horizon
+        public float pullUpAngle = 30f;        // steepest climb trading speed for height, degrees
+        public float pitchRate = 45f;          // how fast the flight path can bend, deg/s
+        public float stoopChance = -1f;        // AI chance per glide decision to stoop (dive and pull out); -1 = 0.25 if diveSpeed set
+        public float ridgeLift = 0f;           // m/s of updraft when flying low toward rising ground
         public static FlightInfo Parse(ConfigNode n)
         {
             if (n == null) return null;
@@ -122,6 +143,11 @@ namespace Xenobiology
             n.TryGetValue("minGlideTime", ref f.minGlideTime); n.TryGetValue("maxGlideTime", ref f.maxGlideTime);
             n.TryGetValue("cruiseHeight", ref f.cruiseHeight);
             n.TryGetValue("flapImpulse", ref f.flapImpulse); n.TryGetValue("flapStamina", ref f.flapStamina);
+            n.TryGetValue("diveSpeed", ref f.diveSpeed); n.TryGetValue("diveAngle", ref f.diveAngle);
+            n.TryGetValue("pullUpAngle", ref f.pullUpAngle); n.TryGetValue("pitchRate", ref f.pitchRate);
+            n.TryGetValue("stoopChance", ref f.stoopChance); n.TryGetValue("ridgeLift", ref f.ridgeLift);
+            f.diveAngle = Mathf.Clamp(f.diveAngle, 10f, 85f); f.pullUpAngle = Mathf.Clamp(f.pullUpAngle, 5f, 70f);
+            f.pitchRate = Mathf.Max(5f, f.pitchRate);
             return f;
         }
     }
@@ -152,13 +178,31 @@ namespace Xenobiology
         public float duration = 1.0f;     // seconds the attack animation lasts
         public float hitTime = 0.42f;     // normalised moment the blow lands
         public bool onlyWhenProvoked = false;
+        public float partDamage = 0f;     // damage per blow to the nearest part of a vessel in reach (CreatureCombat.cs)
         public static AttackInfo Parse(ConfigNode n)
         {
             if (n == null) return null;
             var a = new AttackInfo();
             n.TryGetValue("range", ref a.range); n.TryGetValue("knockback", ref a.knockback); n.TryGetValue("cooldown", ref a.cooldown);
             n.TryGetValue("duration", ref a.duration); n.TryGetValue("hitTime", ref a.hitTime); n.TryGetValue("onlyWhenProvoked", ref a.onlyWhenProvoked);
+            n.TryGetValue("partDamage", ref a.partDamage);
             return a;
+        }
+    }
+
+    /// <summary>HARVEST: what an EVA kerbal can pick from a (sessile) lifeform, and how often per plant per day.</summary>
+    public class HarvestInfo
+    {
+        public string good, verb = "Harvest", text = "";
+        public int count = 1, perDay = 2; public float seconds = 6f, range = 3f;
+        public static HarvestInfo Parse(ConfigNode n)
+        {
+            if (n == null || !n.HasValue("good")) return null;
+            var h = new HarvestInfo { good = n.GetValue("good") };
+            if (n.HasValue("verb")) h.verb = n.GetValue("verb");
+            if (n.HasValue("text")) h.text = n.GetValue("text");
+            n.TryGetValue("count", ref h.count); n.TryGetValue("perDay", ref h.perDay); n.TryGetValue("seconds", ref h.seconds); n.TryGetValue("range", ref h.range);
+            return h;
         }
     }
 
@@ -170,6 +214,7 @@ namespace Xenobiology
         public bool requireAsleep = true;     // must be approached while sleeping
         public string requiredTrait = "";     // e.g. Pilot; empty = any kerbal
         public float walkSpeed = 2.5f, runSpeed = 6f, turnRate = 90f;
+        public int bags = 0, bagStack = 12;     // pack beasts: kinds of goods the panniers take, and how many of each (Saddlebags.cs)
         public static MountInfo Parse(ConfigNode n)
         {
             if (n == null) return null;
@@ -179,6 +224,7 @@ namespace Xenobiology
             n.TryGetValue("mountRange", ref m.mountRange); n.TryGetValue("requireAsleep", ref m.requireAsleep);
             if (n.HasValue("requiredTrait")) m.requiredTrait = n.GetValue("requiredTrait");
             n.TryGetValue("walkSpeed", ref m.walkSpeed); n.TryGetValue("runSpeed", ref m.runSpeed); n.TryGetValue("turnRate", ref m.turnRate);
+            n.TryGetValue("bags", ref m.bags); n.TryGetValue("bagStack", ref m.bagStack);
             return m;
         }
     }
@@ -323,6 +369,30 @@ namespace Xenobiology
             n.TryGetValue("height", ref l.height); n.TryGetValue("length", ref l.length); n.TryGetValue("duration", ref l.duration);
             n.TryGetValue("chance", ref l.chance); n.TryGetValue("whenFleeing", ref l.whenFleeing); n.TryGetValue("cooldown", ref l.cooldown);
             return l;
+        }
+    }
+
+    /// <summary>HUNT {}: a predator that now and then picks a prey creature of a named species off the ground near it,
+    /// walks to it, stands over it (its alert clip) while it eats, and the prey is gone. Prey are ordinary spawned
+    /// creatures; the spawner replaces them as usual. E.g. the Tidestrider plucking Burrowshells out of the sand.</summary>
+    public class HuntInfo
+    {
+        public string prey;
+        public LifeformDef def;
+        public float range = 80f;           // looks for prey this far away
+        public float interval = 45f;        // seconds between hunts (randomised 0.6-1.4x)
+        public float chance = 0.6f;         // per interval
+        public float eatTime = 6f;          // seconds stood over the prey
+        public float reach = -1f;           // how close it must get (default: a third of its size)
+        public string message = "";         // shown when the player is within 400 m
+        public static HuntInfo Parse(ConfigNode n)
+        {
+            if (n == null || string.IsNullOrEmpty(n.GetValue("prey"))) return null;
+            var h = new HuntInfo { prey = n.GetValue("prey") };
+            n.TryGetValue("range", ref h.range); n.TryGetValue("interval", ref h.interval); n.TryGetValue("chance", ref h.chance);
+            n.TryGetValue("eatTime", ref h.eatTime); n.TryGetValue("reach", ref h.reach);
+            if (n.HasValue("message")) h.message = n.GetValue("message");
+            return h;
         }
     }
 
@@ -474,6 +544,7 @@ namespace Xenobiology
         public bool underwater;                     // sited on the sea floor: min/maxAltitude are depths below sea level (negative)
         public float surveyRadius;                  // > 0: "inside" = within this radius of the centre (open sites like a reef)
         public bool lightsNightOnly;                // point lights only switch on at night
+        public bool nightAbandoned;                 // townsfolk walk out along the road at dusk and come back in the morning
         public float glowPulse;                     // emissive materials breathe by this fraction (0 = steady)
         public float dayGlow = 1f;                  // emissive brightness by day (bioluminescence is mostly seen at night)
         public float swayAngle = 4f;
@@ -483,7 +554,10 @@ namespace Xenobiology
         public CelestialBody celestialBody;
         public LifeformDef residentDef, flockDef;
         public float detailRangeSmall;              // > 0: objects named coral_s_* are hidden beyond this (default 0.3 x detailRange)
+        public float conformLift = 0.25f, conformRayLift = 0.03f, conformRefineRange = 1500f;   // LairConform: conform*/snap* children
+        public string residentVariant;               // MODEL variant(s) for the resident (comma list = random pick)
         public float catalogueScience;              // bonus when every species with a spec_ marker in the model has been observed
+        public HoardInfo hoard;                     // HOARD {}: treasure an EVA kerbal can take from (hoard_## markers); its keeper wakes
         public readonly List<LairFlock> flocks = new List<LairFlock>();   // FLOCK { lifeform = ..  size = a, b  spread = m  at = spot  leash = m }
         public ForestDef forest;                    // FOREST {}: a generated forest around the site (model optional)
     }
@@ -493,6 +567,7 @@ namespace Xenobiology
         public string lifeform; public LifeformDef def; public int min = 1, max = 3; public float spread = 30f;
         public string at;                // named spot (forest: clearing, bridge, pond, pool, stream, elder, entrance) or model transform; default pen
         public float leash;              // > 0: the flock turns back when it strays further than this from where it was spawned
+        public string variant;           // MODEL variant(s) (comma list: each member picks one at random)
     }
 
     public class BiosphereDef
@@ -538,15 +613,25 @@ namespace Xenobiology
         public float scienceValue = 10f;
         public ProceduralLook look;
         public ModelInfo model;
+        public readonly List<ModelInfo> variants = new List<ModelInfo>();   // every MODEL node; picked per individual
         public FlightInfo flight;     // FLIGHT {}  (habitat = Flyer)
         public SleepInfo sleep;       // SLEEP {}
         public AttackInfo attack;     // ATTACK {}
+        public HealthInfo health;     // HEALTH {}  killable (CreatureCombat.cs)
+        public AggroInfo aggro;       // AGGRO {}   attacks vessels that land nearby
+        public SporeInfo spores;      // SPORES {}  anti-air spore pods
         public MountInfo mount;       // MOUNT {}  makes the creature rideable
+        public HarvestInfo harvest;   // HARVEST {} a kerbal can pick something from it (vashan glowcaps)
         public BurrowInfo burrow;     // BURROW {} digs in and tunnels away instead of running
         public FlybyInfo flyby;       // FLYBY {}  (habitat = Air) dives at intruders for one pass, then leaves
         public SoundInfo sounds;      // SOUNDS {}
         public ThrowInfo throwing;    // THROW {}  hurls projectiles at intruders
         public RoarInfo roar;         // ROAR {}   bellows at intruders before engaging
+        public StompInfo stomp;       // STOMP {}  footfalls that shake the ground and crush what is underfoot (CreatureColossus.cs)
+        public GrabInfo grab;         // GRAB {}   claws that seize vessels and kerbals (CreatureColossus.cs)
+        public string bdaTarget = "auto";   // BDArmory lock-on (XenoBDATargets.cs): auto | always | never
+        public float bdaHeat = 0f, bdaRCS = 0f;   // IR signature (K) and radar cross-section (m²); 0 = defaults
+        public int bdaGPS = -1;              // published as a BDArmory GPS target: -1 = by size, 0 = no, 1 = yes
         public LightInfo light;       // LIGHT {}  provoked by lights
         public LeapInfo leap;         // LEAP {}   jumps clear of the water
         public BurstInfo burst;       // BURST {}  bursts when touched (sessile)
@@ -564,6 +649,8 @@ namespace Xenobiology
         public float groupSpread = 0f;
         public bool circling = true;          // Air: lazy circles while wandering (false = long straight drifts)
         public float turnRate = 0f;           // deg/s; 0 = default
+        public float meander = -1f;           // deg of natural heading wobble while wandering; -1 = default (26), 0 = none
+        public float maxSlope = 0f;           // rise/run a ground creature will walk up before steering round; 0 = default 1.4
         public float maxClimbRate = 0f;       // m/s cap on altitude changes (0 = no cap); keeps huge drifters level
         public float cruiseChangeMin = 5f, cruiseChangeMax = 15f;   // Air: seconds between new cruise heights// metres between group members (0 = 2.5 x size); small = dense schools
         public string[] diet = new string[0];   // lifeform names, MICROBE names or plain text
@@ -572,6 +659,8 @@ namespace Xenobiology
         public LifeformDef adultDef;
         public readonly List<LifeformDef> juveniles = new List<LifeformDef>();
         public ColonyInfo colony;     // COLONY {}  smaller creatures that live on this one
+        public HuntInfo hunt;         // HUNT {}    preys on another species
+        public DragonInfo dragon;     // DRAGON {}  a lair's flying fire-breather: patrols, perches, hunts, sleeps on its hoard (CreatureDragon.cs)
         public MetamorphInfo metamorph;  // METAMORPHOSIS {}  a larva that turns into its next stage
         public float spawnDistanceMin, spawnDistanceMax;   // > 0: giants spawned far out (seen from afar), not in the normal ring
         public float despawnDistance;                      // > 0: overrides the global despawn radius
@@ -580,7 +669,8 @@ namespace Xenobiology
         public string farSpawnMessage = "";
         public float DespawnDistance { get { return despawnDistance > 0f ? despawnDistance : XenoSettings.DespawnRadius; } }
         public LifeformDef colonyHost;  // set on a colonist species: it only spawns with (and on) this host
-        public float CapWeight { get { return colonyHost != null ? 0.1f : (maxGroup >= 8 ? 0.25f : 1f); } }   // schools and colonists count less against the spawn cap
+        public bool swarm;                            // hive swarmers: own object pool (XenoCombat.MaxSwarmObjects), never count against the wildlife caps
+        public float CapWeight { get { return swarm ? 0f : colonyHost != null ? 0.1f : (maxGroup >= 8 ? 0.25f : 1f); } }   // schools and colonists count less against the spawn cap
         // runtime
         public CladeDef parentClade;
         public CelestialBody celestialBody;
@@ -685,15 +775,15 @@ namespace Xenobiology
             catch { Problem("Unknown " + typeof(T).Name + " '" + s + "'"); return fallback; }
         }
 
-        static void Problem(string msg) { Problems.Add(msg); XenoLog.Warn(msg); }
+        internal static void Problem(string msg) { Problems.Add(msg); XenoLog.Warn(msg); }
 
-        static string[] SplitList(string s)
+        internal static string[] SplitList(string s)
         {
             if (string.IsNullOrEmpty(s)) return new string[0];
             return s.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
         }
 
-        static CelestialBody FindBody(string name)
+        internal static CelestialBody FindBody(string name)
         {
             if (string.IsNullOrEmpty(name) || FlightGlobals.Bodies == null) return null;
             return FlightGlobals.Bodies.FirstOrDefault(b => b.name == name || b.bodyName == name);
@@ -778,20 +868,31 @@ namespace Xenobiology
                 n.TryGetValue("scienceValue", ref l.scienceValue);
                 if (l.maxAltitude < l.minAltitude) l.maxAltitude = l.minAltitude;
                 l.look = ProceduralLook.Parse(n.GetNode("PROCEDURAL"));
-                l.model = ModelInfo.Parse(n.GetNode("MODEL"));
+                foreach (ConfigNode mn in n.GetNodes("MODEL")) { var mi = ModelInfo.Parse(mn); if (mi != null) l.variants.Add(mi); }
+                l.model = l.variants.Count > 0 ? l.variants[0] : null;   // the first MODEL is the default
                 l.flight = FlightInfo.Parse(n.GetNode("FLIGHT"));
                 if (l.habitat == Habitat.Flyer && l.flight == null) l.flight = new FlightInfo();
                 l.sleep = SleepInfo.Parse(n.GetNode("SLEEP"));
                 l.attack = AttackInfo.Parse(n.GetNode("ATTACK"));
+                l.health = HealthInfo.Parse(n.GetNode("HEALTH"));
+                l.aggro = AggroInfo.Parse(n.GetNode("AGGRO"));
+                l.spores = SporeInfo.Parse(n.GetNode("SPORES"));
                 l.mount = MountInfo.Parse(n.GetNode("MOUNT"));
+                l.harvest = HarvestInfo.Parse(n.GetNode("HARVEST"));
                 l.burrow = BurrowInfo.Parse(n.GetNode("BURROW"));
                 l.flyby = FlybyInfo.Parse(n.GetNode("FLYBY"));
                 l.sounds = SoundInfo.Parse(n.GetNode("SOUNDS"));
                 l.throwing = ThrowInfo.Parse(n.GetNode("THROW"));
                 l.roar = RoarInfo.Parse(n.GetNode("ROAR"));
+                l.stomp = StompInfo.Parse(n.GetNode("STOMP"));
+                l.grab = GrabInfo.Parse(n.GetNode("GRAB"));
+                n.TryGetValue("bdaTarget", ref l.bdaTarget); n.TryGetValue("bdaHeat", ref l.bdaHeat); n.TryGetValue("bdaRCS", ref l.bdaRCS);
+                { bool bg = false; if (n.HasValue("bdaGPS") && n.TryGetValue("bdaGPS", ref bg)) l.bdaGPS = bg ? 1 : 0; }
                 l.light = LightInfo.Parse(n.GetNode("LIGHT"));
                 l.leap = LeapInfo.Parse(n.GetNode("LEAP"));
                 l.colony = ColonyInfo.Parse(n.GetNode("COLONY"));
+                l.hunt = HuntInfo.Parse(n.GetNode("HUNT"));
+                l.dragon = DragonInfo.Parse(n.GetNode("DRAGON"));
                 l.metamorph = MetamorphInfo.Parse(n.GetNode("METAMORPHOSIS"));
                 {
                     var sd = SplitList(n.GetValue("spawnDistance")); float a1, a2;
@@ -816,8 +917,10 @@ namespace Xenobiology
                 n.TryGetValue("swimSpeed", ref l.swimSpeed);
                 n.TryGetValue("waterline", ref l.waterline);
                 n.TryGetValue("groupSpread", ref l.groupSpread);
+                n.TryGetValue("swarm", ref l.swarm);
                 n.TryGetValue("circling", ref l.circling);
                 n.TryGetValue("turnRate", ref l.turnRate);
+                n.TryGetValue("meander", ref l.meander); n.TryGetValue("maxSlope", ref l.maxSlope);
                 n.TryGetValue("maxClimbRate", ref l.maxClimbRate);
                 string cc = n.GetValue("cruiseChangeTime");
                 if (!string.IsNullOrEmpty(cc))
@@ -918,20 +1021,23 @@ namespace Xenobiology
                 d.discoverMessage = n.GetValue("discoverMessage") ?? "";
                 n.TryGetValue("anomaly", ref d.anomaly);
                 n.TryGetValue("underwater", ref d.underwater); n.TryGetValue("surveyRadius", ref d.surveyRadius);
-                n.TryGetValue("lightsNightOnly", ref d.lightsNightOnly); n.TryGetValue("glowPulse", ref d.glowPulse);
+                n.TryGetValue("lightsNightOnly", ref d.lightsNightOnly); n.TryGetValue("nightAbandoned", ref d.nightAbandoned); n.TryGetValue("glowPulse", ref d.glowPulse);
                 n.TryGetValue("dayGlow", ref d.dayGlow); n.TryGetValue("swayAngle", ref d.swayAngle);
                 n.TryGetValue("detailRange", ref d.detailRange);
                 n.TryGetValue("detailRangeSmall", ref d.detailRangeSmall); n.TryGetValue("catalogueScience", ref d.catalogueScience);
+                d.hoard = HoardInfo.Parse(n.GetNode("HOARD"));
                 foreach (ConfigNode fn_ in n.GetNodes("FLOCK"))
                 {
                     var lf = new LairFlock { lifeform = fn_.GetValue("lifeform") };
                     var sz = SplitList(fn_.GetValue("size") ?? "");
                     int a_; if (sz.Length > 0 && int.TryParse(sz[0], out a_)) lf.min = lf.max = Math.Max(0, a_);
                     int b_; if (sz.Length > 1 && int.TryParse(sz[1], out b_)) lf.max = Math.Max(lf.min, b_);
-                    fn_.TryGetValue("spread", ref lf.spread); lf.at = fn_.GetValue("at"); fn_.TryGetValue("leash", ref lf.leash);
+                    fn_.TryGetValue("spread", ref lf.spread); lf.at = fn_.GetValue("at"); fn_.TryGetValue("leash", ref lf.leash); lf.variant = fn_.GetValue("variant");
                     if (!string.IsNullOrEmpty(lf.lifeform)) d.flocks.Add(lf);
                 }
                 if (n.HasNode("FOREST")) d.forest = ForestDef.Parse(n.GetNode("FOREST"), d.name);
+                n.TryGetValue("conformLift", ref d.conformLift); n.TryGetValue("conformRayLift", ref d.conformRayLift); n.TryGetValue("conformRefineRange", ref d.conformRefineRange);
+                d.residentVariant = n.GetValue("residentVariant");
                 n.TryGetValue("clearScatters", ref d.clearScatters); n.TryGetValue("scatterClearRadius", ref d.scatterClearRadius);
                 if (n.HasValue("doorOpenAnim")) d.doorOpenAnim = n.GetValue("doorOpenAnim");
                 if (n.HasValue("doorCloseAnim")) d.doorCloseAnim = n.GetValue("doorCloseAnim");
@@ -959,6 +1065,7 @@ namespace Xenobiology
                 f.biomes = SplitList(url.config.GetValue("biomes")).Select(NormBiome).ToArray();
                 Features[f.name] = f;
             }
+            HiveField.LoadDefs();                                   // XENO_HIVE (XenoHive.cs)
 
             // other mods' microbes (MicrobiologyExpansion); harmless when none are installed
             foreach (UrlDir.UrlConfig url in GameDatabase.Instance.GetConfigs("MICROBE"))
@@ -980,6 +1087,8 @@ namespace Xenobiology
             }
 
             Link();
+            XenoLanguages.Load();
+            XenoTrade.Load(); XenoStory.Load();              // XENO_GOOD / XENO_MARKET / XENO_SETTLEMENT / XENO_DIALOGUE (XenoTrade.cs)          // XENO_LANGUAGE (XenoLanguage.cs): needs the lifeforms
             LoadTextures();
             Loaded = true;
             XenoLog.Info(string.Format("Database: {0} biospheres, {1} clades, {2} lifeforms, {3} fossils, {4} panspermia events, {5} lairs, {6} microbes placed, {7} problems",
@@ -1056,6 +1165,11 @@ namespace Xenobiology
                 if (l.colony == null) continue;
                 if (Lifeforms.TryGetValue(l.colony.species, out l.colony.def) && l.colony.def != l) l.colony.def.colonyHost = l;
                 else { Problem("Lifeform " + l.name + ": COLONY species '" + l.colony.species + "' not found"); l.colony = null; }
+            }
+            foreach (var l in Lifeforms.Values)
+            {
+                if (l.hunt == null) continue;
+                if (!Lifeforms.TryGetValue(l.hunt.prey, out l.hunt.def) || l.hunt.def == l) { Problem("Lifeform " + l.name + ": HUNT prey '" + l.hunt.prey + "' not found"); l.hunt = null; }
             }
             LinkMicrobes();
             foreach (var d in Lairs.Values.ToList())
