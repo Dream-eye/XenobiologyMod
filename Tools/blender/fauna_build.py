@@ -569,10 +569,16 @@ def anim_avian(A, info):
 
 # =============================================================================== FISH
 def build_fish():
+    """Silhouette keys (Phase 4.10; defaults give the original shape):
+       tailShape fork|lunate|truncate|round, tailH (caudal height, 2.6), tailL (caudal length, 0.17),
+       dorsalY/dorsalLen/dorsalH (start, length, height: 0.16/0.3/0.9), analLen/analH/analY (an anal fin; 0 = none),
+       headDepth (0.82), snoutW (0.18), rearDepth (0.65), pedK (peduncle thickness, 1), humpZ (back rise, 0.01)"""
     W, H, hr = SP["W"], SP["H"], SP["headR"]
+    pedK = SP.get("pedK", 1.0)
     sk = Skel(S)
-    sk.v("snout", 0, 0.47, 0, W * 0.18, H * 0.22); sk.v("head", 0, 0.3, 0, W * 0.42, H * 0.82)
-    sk.v("mid", 0, 0.08, 0.01, W * 0.5, H); sk.v("rear", 0, -0.18, 0, W * 0.32, H * 0.65); sk.v("ped", 0, -0.33, 0, W * 0.12, H * 0.22)
+    sk.v("snout", 0, 0.47, 0, W * SP.get("snoutW", 0.18), H * 0.22); sk.v("head", 0, 0.3, 0, W * 0.42, H * SP.get("headDepth", 0.82))
+    sk.v("mid", 0, 0.08, SP.get("humpZ", 0.01), W * 0.5, H); sk.v("rear", 0, -0.18, 0, W * 0.32, H * SP.get("rearDepth", 0.65))
+    sk.v("ped", 0, -0.33, 0, W * 0.12 * pedK, H * 0.22 * pedK)
     sk.e("snout", "head", "mid", "rear", "ped")
     if "longsnout" in FE:
         sk.v("rost", 0, 0.47 + SP.get("snoutLen", 0.3), -H * 0.05, W * 0.06, H * 0.07); sk.e("snout", "rost")
@@ -586,22 +592,33 @@ def build_fish():
     p = Part("eyes", 3); eyes_on(bvh, p, (0, 0.33, 0.03), hr * S * 0.25, 2, spread=0.5, up=0.2, fwd=0.35); parts.append(p.finish())
     p = Part("fins", 5)
     rows = []                                  # forked caudal fin
+    tshape = SP.get("tailShape", "fork"); tH = SP.get("tailH", 2.6); tL = SP.get("tailL", 0.17)
+    def tail_len(a):                           # a = 0 at the middle of the fin edge, 1 at the tips
+        if tshape == "lunate": return 0.3 + 1.0 * a ** 1.5
+        if tshape == "truncate": return 0.9 + 0.1 * a
+        if tshape == "round": return 1.0 - 0.4 * a * a
+        return 0.5 + 0.6 * a
     for j in (range(3) if "fluke" not in FE and "screw" not in FE else ()):
         row = []
         for k in range(7):
-            v = k / 6 - 0.5; fork = 0.5 + 0.6 * abs(v) * 2
-            row.append((U((0, -0.33 - 0.17 * fork * j / 2, v * H * 2.6 * (0.35 + 0.65 * j / 2))), [("fin", 0.4 + 0.6 * j / 2), ("tail2", 0.6 - 0.6 * j / 2)], j / 2))
+            v = k / 6 - 0.5; fork = tail_len(abs(v) * 2)
+            row.append((U((0, -0.33 - tL * fork * j / 2, v * H * tH * (0.35 + 0.65 * j / 2))), [("fin", 0.4 + 0.6 * j / 2), ("tail2", 0.6 - 0.6 * j / 2)], j / 2))
         rows.append(row)
     if rows: p.grid(rows, thickness=S * 0.002)
-    rows = []                                  # dorsal fin
-    for j in range(3):
-        row = []
-        for k in range(6):
-            y = 0.16 - 0.3 * k / 5
-            loc, n = ray(bvh, U((0, y, 1)), (0, 0, -1)); z0 = loc.z if loc else U((0, 0, H)).z
-            row.append((Vector((0, U((0, y - 0.05 * j / 2, 0)).y, z0 - S * 0.005 + S * H * 0.9 * (j / 2) * math.sin(math.pi * (k + 0.5) / 6))), [("tail1", k / 5), ("body", 1 - k / 5)], j / 2))
-        rows.append(row)
-    p.grid(rows, thickness=S * 0.002)
+    def median_fin(y0, ln, ht, sgn):           # dorsal (sgn 1) / anal (sgn -1): a strip along the back or belly
+        rows = []
+        for j in range(3):
+            row = []
+            for k in range(6):
+                y = y0 - ln * k / 5
+                loc, n = ray(bvh, U((0, y, sgn)), (0, 0, -sgn)); z0 = loc.z if loc else U((0, 0, sgn * H)).z
+                w = min(1.0, max(0.0, (0.16 - y) / 0.3))                    # body -> tail1 down the fish
+                row.append((Vector((0, U((0, y - 0.05 * j / 2, 0)).y, z0 - sgn * S * 0.005 + sgn * S * H * ht * (j / 2) * math.sin(math.pi * (k + 0.5) / 6))),
+                            [("tail1", w), ("body", 1 - w)], j / 2))
+            rows.append(row)
+        p.grid(rows, flip=sgn < 0, thickness=S * 0.002)
+    median_fin(SP.get("dorsalY", 0.16), SP.get("dorsalLen", 0.3), SP.get("dorsalH", 0.9), 1)
+    if SP.get("analLen", 0) > 0: median_fin(SP.get("analY", -0.02), SP["analLen"], SP.get("analH", 0.6), -1)
     for s, sx in (("L", 1), ("R", -1)):     # pectoral fins
         rows = []
         for j in range(2):
@@ -734,6 +751,42 @@ def anim_floater(A, info):
             dict(idleAnim="idle", moveAnim="move", fleeAnim="move", alertAnim="idle", moveAnimSpeed=SP["speed"], fleeAnimSpeed=SP["speed"]))
 
 # =============================================================================== BLOB
+# ---- Phase 4.7 spine helpers (blob arch and the Sky Leviathan grub): a centre "body" bone with front0..N-1
+#      running to the head end and back0..N-1 to the tail. spec = (body_y0, body_y1, front_y, back_y, n, z_body, z_front, z_back)
+BLOB_SPINE = (-0.05, 0.07, 0.42, -0.48, 4, 0.125, 0.10, 0.06)
+
+def spine_bones(spec):
+    y0, y1, yf, yb, n, zc, zf, zb = spec
+    out = [("body", (0, y0, zc), (0, y1, zc), None, False)]
+    for k in range(n):
+        a, b = y1 + (yf - y1) * k / n, y1 + (yf - y1) * (k + 1) / n
+        za, zb_ = zc + (zf - zc) * k / n, zc + (zf - zc) * (k + 1) / n
+        out.append(("front%d" % k, (0, a, za), (0, b, zb_), "body" if k == 0 else "front%d" % (k - 1), True))
+    for k in range(n):
+        a, b = y0 + (yb - y0) * k / n, y0 + (yb - y0) * (k + 1) / n
+        za, zb_ = zc + (zb - zc) * k / n, zc + (zb - zc) * (k + 1) / n
+        out.append(("back%d" % k, (0, a, za), (0, b, zb_), "body" if k == 0 else "back%d" % (k - 1), k > 0))
+    return out
+
+def spine_bone(spec, y):
+    """the spine bone covering unit-length position y"""
+    y0, y1, yf, yb, n = spec[:5]
+    if y >= y1: return "front%d" % min(n - 1, int((y - y1) / ((yf - y1) / n)))
+    if y <= y0: return "back%d" % min(n - 1, int((y0 - y) / ((y0 - yb) / n)))
+    return "body"
+
+def spine_segs(spec):
+    """(bone, s) from head (s=0) to tail (s=1)"""
+    n = spec[4]
+    names = ["front%d" % k for k in range(n - 1, -1, -1)] + ["body"] + ["back%d" % k for k in range(n)]
+    return [(b, i / (len(names) - 1)) for i, b in enumerate(names)]
+
+def spine_wave(A, P, segs, w, yaw=0.0, up=0.0, lam=1.0, up_phase=1.3):
+    """a wave running head to tail: each bone bends by its share, so the curve travels down the body"""
+    for b, s_ in segs:
+        ph = w - 2 * math.pi * s_ / lam
+        P[b] = A.rot(b, yaw=yaw * math.sin(ph), up=up * math.sin(2 * ph + up_phase))
+
 def build_blob():
     sk = Skel(S)
     sk.v("front", 0, 0.3, 0.13, 0.24, 0.15); sk.v("mid", 0, 0.0, 0.17, 0.3, 0.19); sk.v("back", 0, -0.3, 0.12, 0.23, 0.13); sk.v("tail", 0, -0.46, 0.06, 0.14, 0.07)
@@ -748,13 +801,13 @@ def build_blob():
     displace(body, lumpy)
     for v in body.data.vertices:
         if v.co.z < 0: v.co.z = 0
-    bones = [("body", (0, -0.05, 0.12), (0, 0.15, 0.13), None, False), ("front", (0, 0.15, 0.13), (0, 0.42, 0.1), "body", True), ("back", (0, -0.05, 0.12), (0, -0.48, 0.06), "body", False)]
+    bones = spine_bones(BLOB_SPINE)                  # Phase 4.7: 9-bone spine (was body/front/back) so the body can wave
     stalks = []
     n = SP.get("eyes", 5)
     for i in range(n):
         a = (i / (n - 1) - 0.5) * 1.6 if n > 1 else 0
         base = V(math.sin(a) * 0.14, 0.26 + 0.04 * math.cos(a), 0.22); top = base + V(math.sin(a) * 0.06, 0.05, 0.14 + 0.03 * (i % 2))
-        bones.append(("stalk%d" % i, tuple(base), tuple(top), "front", False)); stalks.append((base, top))
+        bones.append(("stalk%d" % i, tuple(base), tuple(top), spine_bone(BLOB_SPINE, 0.26), False)); stalks.append((base, top))
     rig = make_rig(NAME, sk, bones)
     for i in range(n): rig.data.bones["stalk%d" % i].use_deform = False
     mode = skin(body, rig)
@@ -773,23 +826,39 @@ def build_blob():
         d = Vector((random.uniform(-1, 1), random.uniform(-1, 1), random.uniform(0.3, 1))).normalized()
         loc, nn = ray(bvh, U((0, random.uniform(-0.3, 0.2), 0.15)) + d * S, -d)
         if loc is None: continue
-        p.sphere(loc, S * random.uniform(0.018, 0.035), "body" if loc.y > 0 else "back", sub=1, jitter=0.4)
+        p.sphere(loc, S * random.uniform(0.018, 0.035), spine_bone(BLOB_SPINE, loc.y / S), sub=1, jitter=0.4)
     parts.append(p.finish())
     parts += blob_feats(locals())
     return body, rig, parts, dict(n=n), mode
 
 def anim_blob(A, info):
-    n = info["n"]
-    def ooze(amp, sp_):
+    """Phase 4.7: a body wave along the 9-bone spine. Lateral sway and a low pedal ripple run head to tail;
+    alert pulls the front in and down and draws the eye stalks / horns in (scale)."""
+    n = info["n"]; segs = spine_segs(BLOB_SPINE)
+    def stalks(P, w, amp=1.0, s_=1.0):
+        for i in range(n):
+            q = A.rot("stalk%d" % i, fwd=12 * amp * math.sin(w + i * 1.3), yaw=14 * amp * math.sin(w * 0.5 + i * 2.1))
+            P["stalk%d" % i] = q if s_ == 1.0 else (q, s_)
+    def ooze(yaw, hump, lam, cyc, stalk_amp, bob):
         def fn(t):
             P = {}; w = 2 * math.pi * t
-            P["front"] = A.rot("front", up=amp * math.sin(w), yaw=amp * 0.4 * math.sin(w * 0.5 if sp_ < 1 else w))
-            P["back"] = A.rot("back", up=amp * math.sin(w - 1.6))
-            for i in range(n): P["stalk%d" % i] = A.rot("stalk%d" % i, fwd=12 * math.sin(w + i * 1.3), yaw=14 * math.sin(w * 0.5 + i * 2.1))
-            return P, (0, 0, 0.01 * S * math.sin(w * 2))
+            spine_wave(A, P, segs, w * cyc, yaw=yaw, up=hump, lam=lam)
+            stalks(P, w, stalk_amp)
+            return P, (0, 0, bob * S * math.sin(w * cyc * 2))
         return fn
-    return ([("idle", ooze(4, 0.5), 150, 5, False), ("move", ooze(9, 1), 90, 3, False)],
-            dict(idleAnim="idle", moveAnim="move", fleeAnim="move", alertAnim="idle", moveAnimSpeed=SP["speed"], fleeAnimSpeed=SP["speed"]))
+    def withdraw(t):
+        P = {}; w = 2 * math.pi * t
+        pull = 0.75 + 0.25 * math.sin(w)                     # never fully relaxes while alarmed
+        tr = math.sin(w * 9)
+        for b, s_ in segs:
+            if b.startswith("front"): P[b] = A.rot(b, up=-7 * pull + 0.8 * tr, yaw=1.0 * math.sin(w * 3 + s_ * 4))
+            elif b.startswith("back"): P[b] = A.rot(b, up=-1.5 * pull, yaw=0.8 * math.sin(w * 3 - s_ * 4))
+            else: P[b] = A.rot(b, up=0.5 * tr)
+        stalks(P, w * 4, 0.3, 1.0 - 0.6 * pull)
+        return P, (0, 0, -0.006 * S * pull)
+    clips = [("idle", ooze(4, 1.5, 0.8, 1, 1.0, 0.006), 180, 5, False), ("crawl", ooze(6, 4, 1.0, 2, 0.8, 0.008), 90, 3, False),
+             ("hurry", ooze(8, 5.5, 1.0, 2, 0.6, 0.012), 45, 2, False), ("withdraw", withdraw, 120, 3, False)]
+    return clips, dict(idleAnim="idle", moveAnim="crawl", fleeAnim="hurry", alertAnim="withdraw", moveAnimSpeed=SP["speed"], fleeAnimSpeed=SP["fleeSpeed"])
 
 BUILD = {"quad": (build_quad, anim_quad), "hex": (build_hex, anim_hex), "serpent": (build_serpent, anim_serpent), "avian": (build_avian, anim_avian),
          "fish": (build_fish, anim_fish), "floater": (build_floater, anim_floater), "blob": (build_blob, anim_blob)}
@@ -876,6 +945,19 @@ build, animate = BUILD[SP["arch"]]
 body, rig, parts, info, mode = build()
 body = join_all(body, parts, NAME)
 if "post_join" in globals(): post_join(body)
+
+def slim(body, max_tris):
+    """Phase 5.1: one symmetric collapse of the joined, skinned mesh down to max_tris (weights and the part tags
+    are interpolated; UVs are made afterwards). The decimate runs ahead of the armature modifier."""
+    tris = sum(len(f.vertices) - 2 for f in body.data.polygons)
+    if not max_tris or tris <= max_tris: return tris
+    select_only([body], body)
+    dc = body.modifiers.new("Slim", 'DECIMATE'); dc.ratio = max_tris / tris
+    dc.use_symmetry = True; dc.symmetry_axis = 'X'
+    bpy.ops.object.modifier_move_to_index(modifier=dc.name, index=0)
+    bpy.ops.object.modifier_apply(modifier=dc.name)
+    return tris
+result["slim_from"] = slim(body, SP.get("maxTris"))
 root = finalize(NAME, body, rig)
 result["model"] = {"verts": len(body.data.vertices), "tris": sum(len(f.vertices) - 2 for f in body.data.polygons), "weights": mode,
                    "dims": [round(x, 2) for x in body.dimensions]}
@@ -888,7 +970,7 @@ if STEP != "model":
     clips, cfg = animate(A, info)
     made = A.bake(clips, default=clips[1][0])
     result["clips"] = made; result["cfg"] = cfg
-    result["export"] = export_mu(NAME, os.path.join(OUT_DIR, NAME + ".mu"))
+    result["export"] = export_mu(NAME, os.path.join(OUT_DIR, NAME + ".mu"), lods=SP.get("lods"))   # lods: mesh LOD ratios (Phase 5.1)
     # ---- review renders + icons
     cam, g = stage_setup(ground=SP["arch"] not in ("avian", "lepid", "fish", "floater", "ceph", "cetacean", "seadragon", "skysac", "skylev") and not SP.get("water"))
     dims = body.dimensions; L = max(dims)

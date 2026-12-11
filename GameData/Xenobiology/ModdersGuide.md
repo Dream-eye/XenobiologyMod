@@ -1,4 +1,4 @@
-# Xenobiology: Modder's Guide (v0.1)
+# Xenobiology: Modder's Guide (v0.2)
 
 Xenobiology adds living, animated wildlife to planets. It also adds fossils that scientists can study, and a Field Guide where each world's tree of life fills in as players gather evidence. Everything is set up in `.cfg` files, so a planet pack can add a full ecosystem without writing any C#.
 
@@ -18,6 +18,10 @@ python Xenobiology/Tools/xeno_tool.py outlines GameData          # draws field-g
 
 In game, press **Alt+F8** to open the debug window. It lists any config problems, shows which species can live where you're standing, and lets you spawn any creature or fossil.
 
+**New to this?** Start with the wiki tutorial [Creating Your Own Lifeforms](https://github.com/GrandAdmiralCrunch/XenobiologyMod/wiki/Creating-Your-Own-Lifeforms) and the example pack in the repository's `Extras/ExamplePack`: three working species and a fossil for stock Kerbin, plus annotated templates. This guide is the full reference.
+
+> **One key per line.** To save space, some examples in this guide put several keys on one line (`range = 5.5  knockback = 9`). In a real `.cfg` file, write each `key = value` on its own line: KSP reads everything after the first `=` as one value.
+
 ---
 
 ## The node types
@@ -30,7 +34,10 @@ XENO_FOSSIL      an outcrop scientists study; adds evidence toward clades or pan
 XENO_PANSPERMIA  links a clade on one world to the root of another world's tree
 XENO_LAIR        a fixed home (cave, nest...) placed on the surface for a unique resident
 XENO_FEATURE     scenery that isn't alive: geysers and fumaroles that species can gather around
+XENO_HIVE        a destructible hive structure with residents and attack waves (v0.2, see "Hostile life")
 ```
+
+Sapient species and their towns use `XENO_LANGUAGE`, `XENO_GOOD`, `XENO_MARKET`, `XENO_SETTLEMENT`, `XENO_DIALOGUE`, `XENO_CARAVAN`, `XENO_ROAD` and `XENO_STORY` (see "Towns, townsfolk and story contracts"). The Aveina System pack is the worked example.
 
 ### XENO_BIOSPHERE
 | key | default | meaning |
@@ -122,7 +129,7 @@ MODEL                       // your own .mu (or other GameDatabase model) with l
 ```
 If a `MODEL` can't be loaded, the creature falls back to its `PROCEDURAL` body, so it's good practice to give both.
 
-`MODEL` can also name clips for the optional behaviours below: `sleepAnim`, `glideAnim`, `takeoffAnim`, `landAnim` and `attackAnim`. Take-off, landing and attack clips play once and are stretched to the matching duration.
+`MODEL` can also name clips for the optional behaviours below: `sleepAnim`, `glideAnim`, `takeoffAnim`, `landAnim`, `attackAnim` and `dieAnim`. Take-off, landing and attack clips play once and are stretched to the matching duration; `dieAnim` plays once over `dieTime` seconds and holds its last frame (see HEALTH).
 
 Flyers can add `flapAnim`, played instead of `glideAnim` while climbing, fleeing or alarmed in the air. Swimmers can add `swimAnim` (paddling, scaled by `swimAnimSpeed` m/s) and `floatAnim` (resting on the water; defaults to `swimAnim`); they replace the walk/run/idle/alert clips while the creature is on the water.
 
@@ -169,6 +176,67 @@ A wild creature with a `ROAR` block now rears up and bellows at anything inside 
 
 `SOUNDS` also takes `pitch` (1 = normal; 0.45 makes the Sky Leviathan's song deep and slow).
 
+#### Colossi: STOMP, GRAB and HITBOX (added Nov 2026)
+For giants that walk among vessels rather than past them. The Cimexus Colossus (CimexusSystem) uses all three.
+
+```
+STOMP                         // footfalls: camera shake, dust, and anything under the foot is crushed
+{
+    feet = footL1, footR1, footL2, footR2   // transforms in the model (bones whose head is at the sole)
+    liftHeight = 2.5          // m a foot must rise above its lowest recent height to count as lifted
+    crushRadius = 5           // m around the sole
+    crushDamage = 4000        // per part underfoot (kerbals included); other creatures take creatureDamage
+    creatureDamage = 800
+    shove = 7                 // m/s outward push to vessels near the foot (light ones more)
+    shakeRadius = 1500        // camera shake within this distance...
+    shakeStrength = 0.8       // ...m of jitter at the foot, falling off with distance
+    dust = 1.4                // dust burst scale (0 = none)
+    dustColor = 0.56,0.45,0.32,0.8
+    message = ...             // when one of your vessels is stepped on
+}
+GRAB                          // raptorial claws: strike, seize, gnaw, throw
+{
+    grasp = graspL, graspR    // transforms between the claws; the held vessel follows their midpoint
+    range = 26                // m from the grasp point to the target to start a strike (grabAnim)
+    catchRadius = 14          // m from the grasp point when the claws close (hitTime)
+    maxMass = 60              // t; heavier vessels get the ATTACK instead
+    grabKerbals = true
+    duration = 2.2
+    hitTime = 0.55
+    holdMin = 5               // s held (holdAnim, looped)
+    holdMax = 9
+    holdDps = 150             // to random parts while held
+    throwSpeed = 38           // m/s it is flung away with (0 = dropped)
+    breakFree = 0.04          // fraction of its hp lost while holding that makes it let go
+    cooldown = 18
+    message = ...
+}
+HEALTH
+{
+    ...
+    HITBOX { transform = head  radius = 6 }       // spheres riding on bones (follow the animation)
+    HITBOX { center = 0,20,0  size = 10,8,30 }   // or boxes in the model frame (x right, y up, z forward)
+}
+```
+A creature with GRAB tries the claws first when provoked (by AGGRO, or by being shot) and the target is in reach. A held vessel is pinned to the claws every physics step and doesn't collide with the creature; the creature drops it if it dies or is hurt enough (`breakFree`). Any `HITBOX` replaces the automatic box around the whole model, so vessels can drive between a giant's legs and bullets only hit the body. MODEL keys: `grabAnim` (falls back to `attackAnim`) and `holdAnim` (falls back to `alertAnim`).
+
+**Spore flyers.** A Flyer with `SPORES` and `AGGRO` (ATTACK is not needed) takes off when provoked and circles its target at about 45% of the spore `range`, above it, spitting. New SPORES keys: `airWindup` (s of `throwAnim` played on the wing before the pod leaves at `releaseAt`; 0 = instant) and `muzzle` (transform the pod leaves from). Set `ignoreLanded = false` so it also targets landed vessels.
+
+#### BDArmory lock-on (added Nov 2026)
+
+With BDArmory (and 000_Harmony) installed, creatures can be targeted like vessels: guard mode, AI pilots, radar, IRST, heat seekers, laser-guided munitions and turret lead all work. BDArmory itself is not modified. Each hostile creature near an armed craft gets an invisible, collider-less one-part stand-in vessel (`xenoBDATarget`, team **Xenofauna**). The stand-in is pinned to the creature's body centre every physics step, with the creature's velocity. Harmony postfixes report the creature's radar cross-section, heat and landed/flying state to BDArmory's sensors. Shots and blasts still land on the creature's own hitboxes, and a missile that fuses on the stand-in explodes on the creature. Stand-ins are removed from saves, swept on scene start, and removed when the creature dies or leaves range.
+
+Large hostile species are also published as BDArmory **GPS targets** named `Xeno: <name>`, refreshed every 2 s. GPS coordinates are fixed at launch, so this works best on slow giants.
+
+| Key (on XENO_LIFEFORM) | Default | Meaning |
+|---|---|---|
+| bdaTarget | auto | `auto`: species with AGGRO, SPORES, GRAB, STOMP, or ATTACK with Territorial temperament. `always` / `never`. |
+| bdaHeat | 330 | IR signature in kelvin (a cold airframe reads about 300, a jet engine 800+) |
+| bdaRCS | 0.12 × size², clamped 0.2–800 | radar cross-section in m² |
+| bdaGPS | by size | `true`/`false`; by default, hostile species with size ≥ `gpsMinSize` |
+
+Global limits are in `XENO_BDA_TARGETS` (`Parts/BDATarget/xeno_bda_target.cfg`): `maxTargets` 8, `range` 6000 m, `gpsRange` 40000 m, `gpsMinSize` 25 m. With `debugMode` on, each stand-in is logged with its RCS and heat.
+
 #### METAMORPHOSIS (a larva changing into its next stage)
 ```
 METAMORPHOSIS { into = laythe_skyleviathan_pupa  chance = 0.02  watchRange = 1500  swellTime = 15  swellScale = 2.5  riseSpeed = 4  message = ... }
@@ -193,6 +261,12 @@ FLIGHT      // for habitat = Flyer
     takeoffChance = 0.2                                 // AI: chance per wander decision to take off
     minGlideTime = 20  maxGlideTime = 50  cruiseHeight = 45
     flapImpulse = 6    flapStamina = 4                  // rider flaps; stamina recharges on the ground
+    // diving (all optional)
+    diveSpeed = 55                                      // terminal airspeed in a full dive; above maxSpeed = overspeed
+    diveAngle = 60     pullUpAngle = 35                 // steepest dive / climb, degrees
+    pitchRate = 45                                      // how fast the flight path bends, deg/s (scales with airspeed)
+    stoopChance = 0.3                                   // AI: chance per glide decision to climb, stoop and pull out
+    ridgeLift = 2.5                                     // m/s updraft flying low toward rising ground
 }
 SLEEP
 {
@@ -216,6 +290,9 @@ MOUNT       // makes the creature rideable
     walkSpeed = 2.2  runSpeed = 5.5  turnRate = 80
 }
 ```
+
+**Flight model.** Ridden flyers use energy flight. W steers the flight path down and the creature *gains* speed. S pulls up, trading speed for height; hold it too long and it stalls, with the nose dropping until airspeed comes back. A/D bank: turns cost energy and get wider at speed. Space flaps. Drag is fitted so that a trimmed glide settles at `cruiseSpeed` while sinking at `sinkRate`, and a full `diveAngle` dive settles at `diveSpeed`. Without `diveSpeed` (or with it at or below `maxSpeed`), dives top out at `maxSpeed`. Set it higher and only a dive can reach it: the HUD shows OVERSPEED and the wingtips stream vapour. The wings stay tucked for a moment after a dive, so a pull-out carries real speed into a zoom climb. Meeting the ground above `maxSpeed`, or sinking faster than 9 m/s, is a hard landing. AI flyers with `diveSpeed` above `maxSpeed` (or `stoopChance` > 0) sometimes spiral up to a height from which they can reach terminal speed, then stoop and pull out above the terrain. If the MODEL has a `diveAnim`, it plays during steep dives and stoops. `ridgeLift` lifts riders and AI alike.
+
 ```
 BURROW      // escape by digging in, tunnelling away and resurfacing (needs digAnim / emergeAnim)
 {
@@ -465,6 +542,121 @@ While the evidence is partial, the target tree shows an "Anomalous origin?" node
 
 ---
 
+## Hostile life: combat, hives and extinction (added in v0.2)
+
+All of this is optional and per species. A lifeform without a `HEALTH` block can't be hurt and behaves as before. The Cimexus System pack (`CimexusSystem/Xenobiology/Cimexus.cfg`) is a complete worked example: five castes, a Sporewing, a Colossus, four kinds of hive and a xenocide.
+
+### HEALTH (inside XENO_LIFEFORM)
+```
+HEALTH
+{
+    hp = 600
+    armor = 0.55            // 0..1, fraction of each hit absorbed
+    armorMM = 16            // BDArmory rounds that don't penetrate this much armour do 10% damage
+    weakSpot = head         // a bone name; hits within weakRadius of it do weakMult x damage
+    weakRadius = 0.9        // default 0.6 m
+    weakMult = 2.5
+    bloodColor = 0.25,0.85,0.7
+    corpseTime = 300        // seconds the body stays after death
+    ramDamage = 1           // multiplier on collision damage
+    hitboxScale = 1         // the automatic box is the model's bounds x 0.85 x this
+    killScience = 0         // science for the first kill of this species in a save
+    extinguishes = a, b     // killing this one makes these lifeforms (by name) extinct in this save
+    extinctionMessage = ... // shown when that happens
+    HITBOX { transform = head  radius = 5 }           // a sphere that follows a bone
+    HITBOX { center = 0,12,0  size = 8,10,30 }        // or a box in the model frame (metres)
+}
+```
+- **Damage sources:** vessel impacts (½·m·v² in kJ, counted above 2.5 m/s), landing on a creature, crashing debris, and with BDArmory installed, bullets, rockets, missiles and bombs. Blasts do `1500 · tnt · (1 − d/r)²` within BDArmory's own blast radius.
+- **Hits** spray ichor in `bloodColor` and provoke the creature at the attacker for 30 s. A species with an `ATTACK` turns on the attacker and calls its group; one without flees.
+- **Death:** if MODEL names a `dieAnim`, that clip plays once over `dieTime` seconds (default 1.2) and holds its last frame. Otherwise the animation freezes and the body rolls onto its side. Either way the body stays for `corpseTime` (at most 40 corpses at once).
+- **HITBOX:** any `HITBOX` replaces the automatic box around the whole model. Use them on giants, so vessels can pass between the legs.
+- **Weak spots** must be bone names in the model; a name that matches no bone is ignored.
+
+### ATTACK partDamage
+`partDamage` on an `ATTACK` block is the damage per blow to the nearest part in reach, measured to the part's surface. With BDArmory it goes through BDArmory's hitpoints and armour. Without it, each part has its own wear pool, about `100·√crashTolerance·√(10·mass)` (a wheel is about 700, a 2 t tank about 1,100), and explodes when that runs out. Kerbals on EVA have 100 hp, are warned at half, and can be killed.
+
+### AGGRO (inside XENO_LIFEFORM)
+```
+AGGRO
+{
+    radius = 250        // landed or splashed vessels and kerbals on foot within this are attacked
+    maxHeight = 15      // ...and flying craft lower than this above the ground
+    maxSpeed = 12       //    and slower than this
+    callRadius = 150    // the same species within this joins in
+    aggroTime = 40      // seconds it keeps chasing; refreshed while the target stays in range
+    message = ...       // shown once per vessel
+}
+```
+AGGRO needs an `ATTACK` (with `partDamage`) to do harm on the ground, or `SPORES` for a flyer. A provoked creature attacks once it is within reach of the vessel's hull, not its centre.
+
+### SPORES (inside XENO_LIFEFORM)
+Anti-air. The creature lobs slow ballistic pods at aircraft and slow, low craft; they burst into a lingering acid cloud.
+```
+SPORES
+{
+    range = 1600   minRange = 80
+    launchSpeed = 115           // m/s; slow on purpose, so pods can be outflown and dodged
+    maxTargetSpeed = 250        // faster craft are ignored...
+    maxTargetHeight = 6000      // ...and so are craft higher than this above the ground
+    ignoreLanded = true
+    cooldown = 7
+    lead = 0.8   spread = 10    // 1 = perfect lead; random miss in metres at the target
+    damage = 60  burstRadius = 9
+    acidTime = 6  acidDps = 12  acidRadius = 12
+    color = 0.75,0.85,0.35
+    windup = 1.4   releaseAt = 0.47   // ground launch: seconds of throwAnim before the pod leaves; 0 = instant
+    airWindup = 0                     // the same for flyers
+    muzzle =                          // transform the pod leaves from (empty = above the creature)
+}
+```
+The first three launches at the active vessel post a warning with the bearing. A Flyer with `SPORES` and `AGGRO` takes off when provoked and circles its target, spitting pods.
+
+### Swarms
+`swarm = true` on a lifeform gives it its own object pool of 120, separate from `maxActiveCreatures` and `maxCreatureObjects`. A new group is trimmed to the room left in the pool, or skipped when the pool is full. Use it for small, numerous castes.
+
+### XENO_HIVE
+A living, destructible structure that houses a hive species. Hives are placed by deterministic territory cells like `XENO_FEATURE`, so a hive field is always in the same place.
+```
+XENO_HIVE
+{
+    name = my_hive
+    body = MyWorld
+    displayName = Hive Spire
+    biomes = Hive Expanse
+    chance = 0.8              // chance a territory cell holds a hive field
+    minCount = 1  maxCount = 3  fieldRadius = 800
+    spacing = 70              // minimum distance between hives of one field (x scale)
+    viewDistance = 9000
+    sink = 1.5   scaleMin = 0.85   scaleMax = 1.25
+    maxSlope = 0.4            // steeper sites move to the flattest nearby spot in the same biome, or stay empty
+    hp = 120000  armor = 0.4  armorMM = 60
+    alarmRadius = 600         // a landed vessel or kerbal on foot inside this, or any damage, raises the alarm
+    alarmMessage = ...
+    waveInterval = 25  maxWaves = 6  rearmTime = 240
+    residentRange = 2000      // residents appear when the active vessel comes this close
+    destroyScience = 20
+    dormantIf = my_drone      // silent once that lifeform is extinct
+    MODEL    { path = MyPack/Models/Hives/hive_a  weight = 1 }
+    RESIDENT { lifeform = my_drone  count = 6, 12  leash = 120  chance = 1 }
+    WAVE     { lifeform = my_drone  count = 8, 14 }
+    WAVE     { lifeform = my_warrior  count = 1, 2  every = 2 }   // only every 2nd wave
+}
+```
+- **Model:** non-convex colliders on layer 15, so creatures and wheels walk on it, and `spawn_##` empties at ground level where waves come out. Without them, waves come out at the front edge of the hive.
+- **Damage** uses the same bullet, blast and ram paths as creatures, and partial damage is saved per hive. A destroyed hive slumps and blackens, pays `destroyScience`, is counted as `hive:<name>` in the kill records, and stays destroyed for the save.
+
+### Extinction
+Each save keeps `KILLS` and `EXTINCT` records in `XenoScenario`. An extinct species never spawns again in that save, survivors already out die off within 5–90 s, and the Field Guide shows the page as **EXTINCT** with the date and who did it. Use `extinguishes` on a keystone species (a queen) to end a whole caste system with one kill. Extinction is permanent, so test it in a throwaway save.
+
+### Movement keys (inside XENO_LIFEFORM)
+- `meander = 26`: degrees of smooth heading wobble while wandering (less when following or chasing; 0 = none).
+- `maxSlope = 1.4`: the steepest ground (rise/run) a ground creature walks up before steering round it.
+
+All ground creatures also keep personal space, vary their pace, approach provoked targets and prey on their own flank, and hold formation slots that turn with the leader. Ridden, airborne, sessile, villager and lair-resident creatures steer directly.
+
+---
+
 ## Microbiology Expansion compatibility
 Xenobiology reads MicrobiologyExpansion's `MICROBE` nodes directly and asks its save data (by reflection, no hard dependency) which microbes have been discovered and lab-processed.
 - **Microbes become leaves** on the trees of life (shown with a µ tag, or "microfossil"). Click one for its codex icon, category, hazard, biomes, lab state, and what it eats and is eaten by.
@@ -524,6 +716,12 @@ KSP keeps every texture and model under GameData in memory, and every creature i
   | far | beyond mid | 1-bone skinning; AI and motion every 3rd frame (time accumulated) |
   | culled | beyond `lodCullDistance` + `lodCullPerMetre` per metre | hidden, no animation, AI every 8th frame, no placement |
 
+  **Mesh LODs** (Nov 2026). A model may also carry lighter copies of a skinned mesh named `<mesh>_lod1` and `<mesh>_lod2`, bound to the same bones. At the mid level the plugin draws the `_lod1` copy and at the far level the `_lod2` copy (or the lightest one present) instead of the full mesh. Models without such copies are unaffected. The factory makes the copies at export: give a species `lods=(0.4, 0.15)` (decimate ratios), or pass `lods=` to `export_mu` in a standalone builder. Each copy adds about half the base mesh to the file size. The Cimexus Queen, Colossus and Kerbin Cyclops ship with them. The plugin-side tools (`xeno_clips.py` and the clip scripts) only rewrite the animation block, so they keep the copies.
+
+  **See-through bodies** (Nov 2026). `MODEL { translucent = 0.55 }` draws a model with `KSP/Alpha/Translucent` at that opacity. If the source material has a glow texture (`KSP/Emissive/Diffuse` `_Emissive`), that texture is drawn again as an additive pass on top, so photophores still shine. `Patches/XenoTranslucent.cfg` sets it for the jellies and gas bags (Moonjelly, Man o' War, Tundra Skydrifter, Bellcrown, Bloomjelly, Lanternjelly, Sky Bladder, Bloatfloater, Cloudlurker and Air Nymph). It is a patch, so regenerating the planet configs keeps it.
+
+  **Solid landmarks** (Nov 2026). On a fossil, `MODEL { collide = true }` gives each mesh of the model a static MeshCollider on layer 15 (Local Scenery), so craft can land on it and Kerbals can walk on it. The render objects keep their layer. `Patches/XenoLandmarkColliders.cfg` turns it on for the Fallen Titan. It is meant for static landmarks only; creature models still have their colliders removed.
+
   Other per-frame savings:
   - Animation and skinning only run on screen. The plugin pads the rest-pose bounds so spread wings never get culled by mistake.
   - Flying and air species sample PQS terrain 5–10× a second instead of every frame.
@@ -576,3 +774,163 @@ Rules the plugin relies on:
 - Don't run `outlines --force` afterwards: it overwrites hand-made silhouettes with procedural ones.
 
 On Blender 4.4+ the add-on needs a one-line fix for the new layered-action API (`action.fcurves` was removed). `export_mu/animation.py` must collect fcurves from `action.layers[].strips[].channelbags[]`.
+
+## Towns, townsfolk and story contracts (added Oct 2026)
+
+### Townsfolk
+- **Who counts:** any lifeform that speaks a `XENO_LANGUAGE` and lives in a lair, whether as its `resident` or in one of its `FLOCK`s.
+- **Peaceful by default:**
+  - They attack only when provoked (`ATTACK { onlyWhenProvoked = true }`, plus the vault alarm).
+  - A visitor is greeted by at most two townsfolk, who stop 4–6 m away. The resident and any `astronomer` variant always greet.
+  - Everyone else glances up and carries on working.
+  - `merchant` and `warden` variants keep their posts.
+- **Indoors:**
+  - A townsperson's ground ray starts 1.6 m above its last footing, so it walks under roofs, awnings and ceilings instead of onto them.
+  - Walls and furniture block it: a horizontal ray at knee and chest height, or a step up of more than 0.6 m.
+  - A townsperson spawned indoors is settled on the floor.
+
+### Lair keys for towns
+- `nightAbandoned = true`: nobody sleeps there.
+  - At dusk every townsperson walks out to the lair's `entrance` spot and vanishes.
+  - In the morning they walk back in from it to their `FLOCK` spots.
+  - Used by Kesh-ura.
+- **Lights** whose object name starts with `indoor` (e.g. `indoor_light0`) burn day and night while a vessel is within light range. All other lights follow `lightsNightOnly`.
+- `clearScatters` / `scatterClearRadius` clear Parallax Continued scatters around the site.
+  - They work with BurstPQS.
+  - Quads that were built before the mask existed are re-scattered automatically.
+
+### Trade routes, gathering and workshops (added round 12)
+Each town's `XENO_MARKET` should **sell** what the town makes cheaply and **buy** what other towns make dearly; the
+difference is the player's profit for carrying it. The trade window shows, under each good for sale, what it fetches at
+markets the player has already traded at ("Fetches 9 at Highvale, 10 at Ruunsul").
+
+A `XENO_SETTLEMENT` can also have:
+```
+    GATHER                               // something a visitor may take with their own hands
+    {
+        name = face
+        displayName = the ore face
+        at = adit                        // a spot (empty) in the model
+        radius = 7
+        good = xenoOreBasket             // a XENO_GOOD
+        count = 1                        // per gathering
+        verb = Hew ore                   // the EVA button
+        seconds = 8                      // how long it takes (the kerbal must stay in range)
+        perDay = 6                       // per town per local day
+        language = aveina_vael           // optional: needs this stage (or a communicator)
+        minStage = names
+        text = %who% swings a borrowed pick at the green seam...   // %who% = the kerbal's name (no braces in cfg values!)
+    }
+    WORK                                 // a townsperson turns your goods into others, for a fee
+    {
+        name = smelt
+        displayName = smelt-house
+        at = smelter
+        radius = 7
+        workerVariant = smith            // someone of this variant must be at work within 18 m of the spot
+        input = xenoOreBasket
+        inputCount = 3
+        fee = 1                          // silver
+        output = xenoBronzeIngot
+        outputCount = 1
+        perDay = 4
+        verb = Have the smith smelt it
+        language = aveina_vael
+        minStage = numbers
+        text = The smith tips your ore into a furnace... %who% is handed a warm bronze ingot.
+    }
+```
+Counters for story contracts: `gathered:<part>`, `made:<part>`, `sold:<part>`, `earned` (silver).
+
+### XENO_STORY: hand-written career contracts
+These are offered one at a time as their prerequisites complete, and completed from the plugin's own state. They need no Contract Configurator.
+```
+XENO_STORY
+{
+    name = my_story
+    body = Aveina                     // must have been reached; rewards scale with it
+    requires = other_story            // comma list; all must be completed first
+    title = ...
+    synopsis = ...
+    description = ...
+    completed = ...
+    fundsAdvance = 10000
+    funds = 80000
+    reputation = 30
+    science = 20
+    prestige = Significant            // Trivial | Significant | Exceptional
+    CONDITION { type = surveyed  lair = aveina_highvale   label = ... }            // or lair = * with language = <XENO_LANGUAGE>
+    CONDITION { type = stage     language = aveina_vael  stage = numbers  label = ... }
+    CONDITION { type = study     lair = aveina_highvale  study = stele    label = ... }   // a XENO_SETTLEMENT STUDY
+    CONDITION { type = dialogue  dialogue = ruunsul_astronomer  count = 3  label = ... }   // stories heard
+    CONDITION { type = recovered parts = xenoAveinaiGold, xenoAveinaiSilver  count = 1  label = ... }   // goods brought home
+    CONDITION { type = sold      parts = xenoSaltCake  count = 8  label = ... }   // goods sold to any XENO_MARKET
+    CONDITION { type = made      parts = xenoBronzeIngot  count = 1  label = ... }   // goods made for you at a WORK (below)
+    CONDITION { type = gathered  parts = xenoOreBasket  count = 6  label = ... }     // goods taken at a GATHER (below)
+    CONDITION { type = earned    count = 100  label = ... }                          // silver earned selling in markets
+    CONDITION { type = discovered lifeform = aveina_aveinai  label = ... }
+}
+```
+- Typos (unknown lairs, languages, stages, studies, dialogues, parts or prerequisites) are logged as warnings at load.
+- Completion is stored in the save, so a story is never offered twice.
+
+## Dragons and hoards (added round 24)
+
+### DRAGON {} on a lifeform
+
+A lair's resident with a `DRAGON` block flies its own flight model instead of the stock Flyer logic, and breathes fire
+(`Source/CreatureDragon.cs`). It needs a lair (`resident =` in a XENO_LAIR) and `unique = true`.
+
+Routine: by day it perches on the lair model's `perch` transform (use `pen = perch`) and flies patrol circles round the
+lair; at dusk it lands at `entrance`, walks in and sleeps on `den` (needs `SLEEP { sleepsAt = Night }`); at dawn it
+walks out and takes off. Intruders inside `territory` are hunted: grounded targets get strafing fire passes, aircraft
+are chased with lead pursuit, and anything at or inside the cave mouth makes it land and fight on foot. It gives up
+after `disengageTime` seconds beyond `leash`.
+
+| key | default | meaning |
+|---|---|---|
+| cruiseSpeed / maxSpeed / attackSpeed | 45 / 125 / 70 | m/s |
+| accel | 16 | m/s² (decelerates 1.5× faster; dives add speed) |
+| turnRate | 42 | deg/s at 50 m/s (scaled by 50/speed, clamped 0.45–1.6×) |
+| climbRate / diveRate | 24 / 50 | m/s |
+| patrolRadius / patrolHeight | 1800 / 260 | circuit round the cave mouth, metres above the lair |
+| territory / leash / maxTargetHeight / disengageTime | 3500 / 7000 / 3500 / 25 | targeting |
+| perchTime / patrolTime | 40, 140 / 70, 170 | seconds (min, max) |
+| takeoffTime / landTime / walkSpeed | 2.6 / 2.4 / 4 | |
+| breathRange / breathAngle / breathTime / breathCooldown | 75 / 18 / 3.2 / 6 | cone length (m), half-angle (deg), seconds |
+| breathDps / kerbalDps / creatureDps | 160 / 70 / 400 | damage per second (parts go through BDArmory hitpoints when installed) |
+| heat | 500 | K/s added to the skin of parts in the cone |
+| flameSpeed | 55 | visual flame front speed |
+| groundFireTime / groundFireRadius / groundFireDps | 8 / 7 / 35 | burning patches where the jet meets the ground |
+| muzzle / head | mouth / head | transforms: flame origin, and head (head→muzzle is the aim axis) |
+| breathAnim / airBreathAnim / flapAnim / glideAnim / diveAnim | breath / airbreath / flap / glide / dive | clips the dragon picks itself |
+| wakeDistance / wakeChance | 45 / 0.25 | intruders this close to the sleeping dragon may wake it (per second) |
+| massifHeight / massifRadius / massifFront | 0 / 220 / 100 | the lair model's own mountain, which PQS terrain doesn't know about: flight avoids it except on final approach |
+| spotMessage / wakeMessage / roarMessage | | screen messages |
+
+The fire is fake-volumetric: three crossed additive sheets with scrolling flame turbulence along the jet, additive
+billow particles that swell and redden, smoke rolling off the end, embers and two flickering point lights, all simulated
+in the creature's frame so the jet stays attached at any speed. Behaviours can set `CreatureController.AnimOverride` to
+make a `MODEL` creature play any looping clip.
+
+### HOARD {} on a XENO_LAIR
+
+Treasure an EVA kerbal can take from beside the model's `hoard_##` transforms (field kit: **Take from the Hoard**).
+Coins taken are saved per lair (`goldTaken`, `silverTaken` in the LAIR save node). Each grab provokes a `DRAGON`
+resident; a sleeping one wakes with `wakeChance`, and the second grab always wakes it.
+
+    HOARD
+    {
+        gold = 420            // coins in the hoard
+        silver = 1600
+        grabGold = 6, 14      // per grab (min, max)
+        grabSilver = 15, 40
+        range = 10            // metres from a hoard_## marker
+        wakeChance = 0.5
+        goldPart =            // optional: coin goods (default: the body's highest / lowest value XENO_GOOD coin)
+        silverPart =
+        message = ...         // shown on the first grab
+    }
+
+Example: Aveina's `aveina_vharrak` and `aveina_vharrak_lair` (AveinaSystem/Tools/aveina_dragon.cfg.txt; models from
+`dragon_lair_build.py` and the `dragon` arch in `aveina_forms.py`).

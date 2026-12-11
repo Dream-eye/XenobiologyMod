@@ -42,6 +42,8 @@ SPECIES = {
         glow=(0.25, 0.9, 0.35), organ=(0.6, 1.0, 0.55), feats=["elytra", "antennae"], antL=0.3, shellSheen=0.35),
     "glassfin": dict(world="Kerbin", arch="fish", size=0.6, speed=2, fleeSpeed=7,
         W=0.13, H=0.16, headR=0.08,
+        # silhouette (Phase 4.10): a slender glass knifefish - long low dorsal and anal ribbons, a deep swallow-fork tail
+        tailShape="fork", tailH=3.0, tailL=0.24, dorsalY=0.22, dorsalLen=0.5, dorsalH=0.45, analY=0.06, analLen=0.36, analH=0.4, pedK=0.8, rearDepth=0.55,
         col=(0.70, 0.85, 0.90), belly=(0.88, 0.95, 0.97), back=(0.5, 0.7, 0.8), acc=(0.5, 0.75, 0.95), mem=(0.75, 0.9, 1.0), memTip=(0.9, 0.6, 0.95),
         memBands=(0.6, 1.0, 0.75), memBandScale=60, glow=(0.08, 0.14, 0.18), glowMem=1.0, veins=False),
     "moonjelly": dict(world="Kerbin", arch="floater", size=0.9, speed=0.5, fleeSpeed=1,
@@ -74,6 +76,9 @@ SPECIES = {
         mem=(0.16, 0.48, 0.52), memTip=(0.95, 0.55, 0.25), horn=(0.8, 0.76, 0.64), glow=(0.1, 0.7, 0.62), organ=(0.45, 1.0, 0.88), eyeCol=(0.95, 0.72, 0.15), veins=False),
     "silverfin": dict(world="Laythe", arch="fish", size=0.5, speed=2.5, fleeSpeed=8,
         W=0.085, H=0.22, headR=0.08, pattern="bands", patScale=2.4, patSize=0.7, patStrength=0.45,
+        # silhouette (Phase 4.10): a deep silver disc like a pompano - tall swept-back sickle dorsal and anal fins, a crescent tail
+        tailShape="lunate", tailH=3.4, tailL=0.2, dorsalY=0.1, dorsalLen=0.22, dorsalH=1.6, analY=0.0, analLen=0.22, analH=1.4,
+        headDepth=1.0, rearDepth=0.8, humpZ=0.03, pedK=0.6,
         col=(0.80, 0.85, 0.90), belly=(0.95, 0.96, 0.98), back=(0.35, 0.45, 0.55), acc=(0.3, 0.38, 0.48), mem=(0.7, 0.78, 0.86), memTip=(0.4, 0.5, 0.6),
         sheen=0, glow=(0.05, 0.06, 0.07), glowBody=1.0, veins=False),
     # ------------------------------------------------------------------ Eve
@@ -176,7 +181,7 @@ SPECIES = {
     "skyreef": dict(world="Laythe", arch="skysac", size=80, speed=1.5, fleeSpeed=2, TL=3.1, clusters=8, perCluster=6, reefN=320, tentThick=0.0026, trailBack=0.45, focusTop=0.4, fins=False, camDir=(1.0, 0.3, -0.1), porDir=(1.0, 0.12, -0.12),
         col=(0.72, 0.76, 0.8), belly=(0.65, 0.7, 0.75), back=(0.8, 0.83, 0.86), acc=(0.95, 0.6, 0.45), horn=(0.85, 0.45, 0.62),
         mem=(0.9, 0.76, 0.66), memTip=(0.9, 0.76, 0.66), memMottle=(0.78, 0.55, 0.55), veins=True, veinNoise=True, veinScale=6, veinWidth=0.018, veinCol=(0.62, 0.32, 0.36), glow=(0.35, 0.85, 0.6), glowMem=0.08, glowVeins=0.45, organ=(0.6, 1.0, 0.75),
-        voxel=0.006, faces=8000, res=2048, idleFrames=600, moveFrames=600, silTop=False),
+        voxel=0.006, faces=8000, res=2048, idleFrames=600, moveFrames=600, silTop=False, maxTris=20000),   # maxTris: Phase 5.1 (was 43k)
     "bloomjelly": dict(world="Laythe", arch="floater", size=1.0, speed=0.4, fleeSpeed=0.8, R=0.3, H=0.3, TL=0.9, rims=8, tents=8, tentThick=0.008,
         arms=1, armL=1.1, armThick=0.03, feats=["siphon"],
         col=(0.85, 0.75, 0.4), belly=(0.75, 0.6, 0.3), back=(0.95, 0.85, 0.5), acc=(0.95, 0.55, 0.2), mem=(0.9, 0.7, 0.35), memTip=(0.95, 0.5, 0.2),
@@ -211,7 +216,7 @@ SPECIES = {
         col=(0.55, 0.62, 0.32), belly=(0.48, 0.52, 0.28), back=(0.68, 0.72, 0.42), acc=(0.85, 0.65, 0.3), horn=(0.78, 0.55, 0.3),
         mem=(0.66, 0.7, 0.38), memTip=(0.66, 0.7, 0.38), memMottle=(0.5, 0.48, 0.22), veins=True, veinNoise=True, veinScale=5, veinWidth=0.02,
         veinCol=(0.4, 0.3, 0.16), glow=(0.7, 0.95, 0.3), glowMem=0.04, glowVeins=0.25, organ=(0.85, 1.0, 0.45),
-        voxel=0.007, faces=7000, res=2048, idleFrames=480, moveFrames=480, silTop=False, focusTop=0.3),
+        voxel=0.007, faces=7000, res=2048, idleFrames=480, moveFrames=480, silTop=False, focusTop=0.3, maxTris=15000),   # maxTris: Phase 5.1 (was 36k)
     "crestfly": dict(world="Jool", arch="avian", size=1.2, speed=6, fleeSpeed=10, W=0.17, span=1.7, headR=0.075, tail=0.4, tailTipR=0.06,
         chordRoot=0.18, chordTip=0.07, chordPow=1.0, feats=["hindwings", "insectlegs"],
         col=(0.25, 0.3, 0.12), belly=(0.85, 0.7, 0.25), back=(0.15, 0.2, 0.08), acc=(0.9, 0.72, 0.2), pattern="bands", patScale=22, patSize=0.6,
@@ -219,6 +224,7 @@ SPECIES = {
     # ------------------------------------------------------------------ Laythe: the Sky Leviathan and its young
     "skyleviathan": dict(world="Laythe", arch="skylev", form="adult", size=900, speed=2.5, fleeSpeed=3.5, nr=17, nc=8, perCluster=4, TL=0.5, ribL=0.42, ribSpan=125, droop=0.55, combN=70,
         voxel=0.004, faces=6000, res=2048, idleFrames=900, moveFrames=900, focusTop=0.2, camDir=(1.0, 0.45, -0.3), porDir=(0.85, 0.75, -0.4), silTop=False,
+        maxTris=20000,   # Phase 5.1 (was 42k)
         col=(0.24, 0.21, 0.27), belly=(0.36, 0.29, 0.33), back=(0.17, 0.16, 0.2), acc=(0.28, 0.24, 0.3), horn=(0.2, 0.18, 0.22), fur=(0.55, 0.46, 0.48),
         mem=(0.74, 0.44, 0.52), memTip=(0.42, 0.24, 0.34), memMottle=(0.88, 0.58, 0.56), veins=True, veinNoise=True, veinScale=5, veinWidth=0.02,
         veinCol=(0.3, 0.14, 0.2), glow=(0.5, 0.75, 0.95), organ=(0.72, 0.9, 1.0), glowMem=0.05, glowVeins=0.18, eyeCol=(0.05, 0.04, 0.06), pattern="mottle", patScale=7),
@@ -229,7 +235,7 @@ SPECIES = {
     "skyleviathan_larva": dict(world="Laythe", arch="skylev", form="larva", size=4, speed=0.3, fleeSpeed=0.8, faces=3500, res=1024,
         col=(0.86, 0.76, 0.7), belly=(0.92, 0.84, 0.78), back=(0.76, 0.64, 0.6), acc=(0.3, 0.22, 0.22), horn=(0.4, 0.3, 0.28),
         glow=(0.4, 0.8, 0.95), organ=(0.65, 0.95, 1.0), pattern="bands", patScale=22, patSize=0.7, patStrength=0.35, shellSheen=0.2),
-    "tidewalker": dict(world="Laythe", arch="colossus", size=180, speed=3, fleeSpeed=4, legs=8, feeders=18, eyes=18, headScale=1.3, legR=0.052, voxel=0.006, faces=7000, res=2048,
+    "tidewalker": dict(world="Laythe", arch="colossus", size=180, speed=3, fleeSpeed=4, legs=8, feeders=18, eyes=18, headScale=1.3, legR=0.052, voxel=0.006, faces=7000, res=2048, maxTris=15000,
         camDir=(1.0, 1.0, 0.3), porDir=(0.55, 1.0, 0.12),
         col=(0.2, 0.22, 0.3), belly=(0.32, 0.26, 0.32), back=(0.14, 0.15, 0.21), acc=(0.5, 0.2, 0.2), horn=(0.62, 0.55, 0.52),
         pattern="stripes", patScale=40, patSize=0.82, patStrength=0.55, shellSheen=0.25, sheen=0.15,

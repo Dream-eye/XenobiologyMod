@@ -1,0 +1,91 @@
+// =====================================================================
+//  New-world template: a biosphere, a three-branch tree, one species
+//
+//  For a planet that has no life yet (a planet pack's world, or a stock
+//  body without a biosphere). Replace MyWorld and myworld_ with your own
+//  names, then add species with lifeform_template.cfg.txt.
+//  Write ONE key = value per line.
+//  Walkthrough: the wiki page "Adding Life to Your World".
+// =====================================================================
+
+XENO_BIOSPHERE
+{
+    name = myworld_biosphere
+    body = MyWorld                     // the CelestialBody name
+    displayName = MyWorld Biosphere
+    rootClade = myworld_root
+    spawnDensity = 1                   // 0.5 = sparser, 2 = busier than Kerbin
+    // extinct = false                 // true = fossils only, nothing alive
+    description = How life began on this world.
+}
+
+// The root: every species on the world descends from it
+XENO_CLADE
+{
+    name = myworld_root
+    biosphere = myworld_biosphere
+    displayName = Protomyworldia
+    rank = Domain
+    era = ~3 billion years ago
+    revealThreshold = 2
+    color = 0.5,0.7,0.5,1
+    description = The common ancestor of everything on this world.
+}
+
+XENO_CLADE
+{
+    name = myworld_walkers
+    parent = myworld_root
+    biosphere = myworld_biosphere
+    displayName = Ambulata
+    rank = Phylum
+    era = ~600 million years ago
+    revealThreshold = 1
+    color = 0.7,0.6,0.4,1
+    description = The first animals to walk on land.
+}
+
+XENO_LIFEFORM
+{
+    name = myworld_grazer
+    body = MyWorld
+    clade = myworld_walkers
+    displayName = Plains Grazer
+    description = A placeholder species. Copy lifeform_template.cfg.txt for all the options.
+    silhouette = MyMod/Textures/Silhouettes/myworld_grazer
+    habitat = Ground
+    groupSize = 3, 8
+    size = 1.5
+    PROCEDURAL
+    {
+        bodyPlan = Quadruped
+        color = 0.5,0.45,0.35,1
+    }
+}
+
+// A fossil, so the root can reach its threshold of 2
+XENO_FOSSIL
+{
+    name = myworld_mat
+    body = MyWorld
+    displayName = Microbial Mat
+    form = Stromatolite
+    evidenceFor = myworld_root
+    evidence = 1
+    age = ~3 billion years
+    silhouette = MyMod/Textures/Silhouettes/myworld_mat
+    description = Layered rock left by the world's first microbes.
+}
+
+// Optional: this world's life came from another world
+// XENO_PANSPERMIA
+// {
+//     name = myworld_seeding
+//     displayName = The Long Fall
+//     sourceClade = kerbin_thalassobiota
+//     targetBiosphere = myworld_biosphere
+//     mechanism = Impact ejecta
+//     age = ~3 billion years ago
+//     revealThreshold = 2
+//     description = How life crossed between the worlds.
+// }
