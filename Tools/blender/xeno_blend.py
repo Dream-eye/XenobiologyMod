@@ -13,7 +13,15 @@ PREVIEW_DIR = os.path.join(os.path.dirname(KSP_GAMEDATA), "XenobiologyDev", "pre
 def new_scene(name):
     if name in bpy.data.scenes:
         scn = bpy.data.scenes[name]
-        for o in list(scn.objects): bpy.data.objects.remove(o, do_unlink=True)
+        colls = [scn.collection] + list(scn.collection.children_recursive)
+        for o in list(scn.objects):
+            if len(o.users_scene) > 1:
+                # Shared with other scenes (the xr_cam / xr_sun / xr_ground preview stage): only take it out of
+                # this scene. Removing it would delete it from every other creature scene too.
+                for c in colls:
+                    if o.name in c.objects: c.objects.unlink(o)
+            else:
+                bpy.data.objects.remove(o, do_unlink=True)
     else:
         scn = bpy.data.scenes.new(name)
     bpy.context.window.scene = scn
@@ -389,7 +397,23 @@ def bake_and_material(obj, name, out_dir, build_nodes, res=1024, glow_res=None, 
     return fm
 
 # ============================================================================ export + renders
-def export_mu(root_name, out_path):
+def lod_copies(root, ratios):
+    """Mesh LODs (Phase 5.1): for every skinned mesh under root, lighter copies named <mesh>_lod1, _lod2 (one per
+    ratio), bound to the same armature with the same UVs and material. The plugin draws one copy per LOD level
+    (CreatureLod.cs). Returns the copies so they can be removed after export."""
+    made = []
+    for o in [o for o in root.children_recursive if o.type == 'MESH' and any(m.type == 'ARMATURE' for m in o.modifiers)]:
+        for i, r in enumerate(ratios, 1):
+            c = o.copy(); c.data = o.data.copy(); c.name = o.name + "_lod%d" % i
+            for col in o.users_collection: col.objects.link(c)
+            select_only([c], c)
+            dc = c.modifiers.new("Lod", 'DECIMATE'); dc.ratio = r; dc.use_symmetry = True; dc.symmetry_axis = 'X'
+            bpy.ops.object.modifier_move_to_index(modifier=dc.name, index=0)
+            bpy.ops.object.modifier_apply(modifier=dc.name)
+            made.append(c)
+    return made
+
+def export_mu(root_name, out_path, lods=None):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     root = bpy.data.objects[root_name]
     for o in root.children_recursive:
@@ -397,11 +421,17 @@ def export_mu(root_name, out_path):
             if o.animation_data: o.animation_data.action = None
             for pb in o.pose.bones: pb.rotation_quaternion = (1, 0, 0, 0); pb.location = (0, 0, 0); pb.scale = (1, 1, 1)
     bpy.context.scene.frame_set(0)
+    copies = lod_copies(root, lods) if lods else []
     exp = importlib.import_module("io_object_mu.export_mu.export")
     cols = exp.enable_collections()
     try: mu = exp.export_object(root, out_path)
-    finally: exp.restore_collections(cols)
-    return {"bytes": os.path.getsize(out_path), "messages": [str(m[1]) for m in getattr(mu, "messages", [])]}
+    finally:
+        exp.restore_collections(cols)
+        lod_tris = {c.name: sum(len(f.vertices) - 2 for f in c.data.polygons) for c in copies}
+        for c in copies: bpy.data.objects.remove(c, do_unlink=True)
+    out = {"bytes": os.path.getsize(out_path), "messages": [str(m[1]) for m in getattr(mu, "messages", [])]}
+    if copies: out["lods"] = lod_tris
+    return out
 
 def _ensure(name, data):
     scn = bpy.context.scene

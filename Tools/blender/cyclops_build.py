@@ -282,7 +282,7 @@ if STEP != "model":
     clips = A.bake([("idle", idle, 150, 5, False), ("walk", walk, 78, 3, False), ("roar", roar, 90, 3, True),
                     ("throw", throw, 96, 2, True), ("smash", smash, 66, 2, True), ("sleep", sleep, 150, 5, False)], default="walk")
     result["clips"] = clips
-    result["export"] = export_mu(NAME, os.path.join(XENO_DIR, "Models", "Kerbin", "Cyclops", "cyclops.mu"))
+    result["export"] = export_mu(NAME, os.path.join(XENO_DIR, "Models", "Kerbin", "Cyclops", "cyclops.mu"), lods=(0.4, 0.15))   # Phase 5.1 mesh LODs
     # ---------------------------------------------------------------- review renders + icons
     cam, g = stage_setup()
     for clip, f, nm in (("idle", 0, "idle"), ("walk", 20, "walk"), ("roar", 40, "roar"), ("throw", 55, "throw"), ("smash", 30, "smash"), ("sleep", 0, "sleep")):

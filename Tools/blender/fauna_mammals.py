@@ -10,7 +10,7 @@
 #             chains [[names...]]  metaball links (leg names expand per side)
 #             pelt [dict(n, len, w, box=(x0, x1, y0, y1, z0, z1), g=(gx, gy, gz), lift, jit)]
 #             face=(point, radius) + headCol (face mask), sock=z + collarCol (lower legs), nose, ears ("pointy"/"round"),
-#             earPos, earH, horns, hooves/paws, claws, eyeR, eyeSpread, eyeUp, eyeFwd, tipMul
+#             earPos, earH, earW (width / earH, default 0.45), earFlat (default 0.4), horns, hooves/paws, claws, eyeR, eyeSpread, eyeUp, eyeFwd, tipMul
 from mathutils.kdtree import KDTree
 
 LEGPTS = ("sh", "el", "wr", "tf", "hp", "kn", "hk", "th")
@@ -125,7 +125,7 @@ def build_mammal():
             base = U((sx * ex, ey, ez))
             if ears == "pointy":
                 d = Vector((sx * SP.get("earOut", 0.3), -0.15, 1.0)).normalized()
-                p.cone(base, d, eh, eh * 0.45, "head", 6, flat=0.4)
+                p.cone(base, d, eh, eh * SP.get("earW", 0.45), "head", 6, flat=SP.get("earFlat", 0.4))   # earW/earFlat: optional (Aveina saliofur)
             else:
                 p.sphere(base, eh, "head", scale=(1.0, 0.45, 0.9), sub=2)
         parts.append(tag(p.finish()))

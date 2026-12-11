@@ -49,20 +49,20 @@ SPECIES = [
          extra=dict(minAltitude=2, maxAltitude=15), diet="none as an adult - it lives a week on stored fat",
          desc="A pale green night moth with long trailing hindwing tails and four eyespots. Its wings glow very faintly, so on dark nights small groups look like drifting moonlight. Like the duskmoths, they are drawn to landing lights, and circle a lit lander until dawn.",
          blocks=[("LIGHT", dict(range=200, aggroTime=40, chaseSpeed=3, darkOnly="true", message="Lunar tailmoths are circling your lights."))],
-         model=dict(AV), proc=("Avian", "0.93,0.93,0.86,1", "0.72,0.93,0.62,1", 2.6)),
+         model=dict(AV, idleAnim="hover", moveAnim="cruise", fleeAnim="dart", alertAnim="jink"), proc=("Avian", "0.93,0.93,0.86,1", "0.72,0.93,0.62,1", 2.6)),
     dict(name="anaconda", clade="kerbin_longiformes", display="Desert Anaconda", sci="Arenaboa magna", habitat="Ground", biomes="Deserts, Badlands",
          active="Any", temper="Territorial", group="1, 1", rarity=0.8, territory=0.4, size=9, speed=0.8, flee=2.5, alert=40, fleeD=10, observe=40, science=18,
          diet="kerbin_rockstrider, kerbin_scuttler, kerbin_springhopper, anything that sleeps too near its dune",
          desc="A sand-coloured constrictor nine metres long, blotched with dark brown saddles, the largest legless animal on Kerbin. It lies half-buried in the dunes for weeks between meals. Disturb it and it rears its head, hisses like a leaking fuel line and lunges; the strike is a shove rather than a bite, but it sends a kerbal sprawling.",
          blocks=[("ATTACK", dict(range=3.5, knockback=6, cooldown=8, duration=1.0, hitTime=0.4)),
                  ("SOUNDS", dict(alert="Xenobiology/Sounds/anaconda_hiss", attack="Xenobiology/Sounds/anaconda_hiss", volume=0.8, range=120))],
-         model=dict(idleAnim="idle", moveAnim="move", fleeAnim="move", alertAnim="alert", attackAnim="alert", moveAnimSpeed=0.8, fleeAnimSpeed=0.8),
+         model=dict(idleAnim="rest", moveAnim="slither", fleeAnim="bolt", alertAnim="rear", attackAnim="strike", moveAnimSpeed=1.024, fleeAnimSpeed=2.5),  # clips from Tools/xeno_serpent_clips.py
          proc=("Serpent", "0.72,0.6,0.4,1", "0.27,0.19,0.11,1", 0)),
     dict(name="seatortoise", clade="kerbin_testudinata", display="Sea Tortoise", sci="Thalassochelys kerbinensis", habitat="Ground", biomes="Shores, Water",
          active="Any", temper="Passive", group="1, 3", rarity=1.5, territory=0.5, size=1.8, speed=0.5, flee=1.2, alert=15, fleeD=6, observe=35, science=12,
          extra=dict(swims="true", swimSpeed=1.6, waterline=0.44), diet="kerbin_moonjelly, sea grass",
          desc="A big olive-green turtle with a high domed shell of horn plates, each ringed with growth lines and streaked like old wood, its rear edge serrated, and long paddle flippers with a single claw. It glides through the shallows at a steady 1.6 m/s, hauls itself up the beach to bask and lay its eggs, and puts up with kerbals with immense, ancient patience. Some are thought to be older than the space program.",
-         model=dict(idleAnim="idle", moveAnim="walk", fleeAnim="run", alertAnim="alert", moveAnimSpeed=0.5, fleeAnimSpeed=1.19, swimAnim="swim", floatAnim="float", swimAnimSpeed=1.6),
+         model=dict(idleAnim="rest", moveAnim="walk", fleeAnim="run", alertAnim="watch", moveAnimSpeed=0.5, fleeAnimSpeed=1.19, swimAnim="swim", floatAnim="float", swimAnimSpeed=1.6),  # rest/watch from Tools/xeno_tortoise_clips.py
          proc=("Quadruped", "0.42,0.5,0.45,1", "0.33,0.4,0.26,1", 0)),
     dict(name="beluga", clade="kerbin_cetolactia", display="White Beluga", sci="Melonocetus albus", habitat="Water", biomes="Water, Shores",
          active="Any", temper="Curious", group="2, 6", rarity=1.5, territory=0.5, size=4.5, speed=1.5, flee=4, alert=80, fleeD=20, observe=60, science=16,
@@ -101,7 +101,7 @@ SPECIES = [
          blocks=[("SLEEP", dict(sleepsAt="Night", napChance=0.05, wakeDistance=5, wakeChance=0.4)),
                  ("MOUNT", dict(seat="saddle", seatOffset="0,0.15,0", mountRange=4.5, requireAsleep="false", walkSpeed=3, runSpeed=13, turnRate=75)),
                  ("SOUNDS", dict(idle="Xenobiology/Sounds/horse_whinny", alert="Xenobiology/Sounds/horse_whinny", idleInterval=30, volume=0.9, range=400))],
-         model=dict(idleAnim="idle", moveAnim="walk", fleeAnim="run", alertAnim="alert", moveAnimSpeed=1.4, fleeAnimSpeed=11.23), proc=("Quadruped", "0.47,0.26,0.13,1", "0.08,0.07,0.06,1", 0)),
+         model=dict(idleAnim="graze", moveAnim="walk", fleeAnim="run", alertAnim="vigil", moveAnimSpeed=1.4, fleeAnimSpeed=11.23), proc=("Quadruped", "0.47,0.26,0.13,1", "0.08,0.07,0.06,1", 0)),
     dict(name="megalodon", clade="kerbin_selachopinna", display="Megalodon", sci="Carcharokerbus megalodon", habitat="Underwater", biomes="Water",
          active="Any", temper="Curious", group="1, 1", rarity=0.3, territory=0.25, size=16, speed=3, flee=8, alert=150, fleeD=15, observe=80, science=40,
          extra=dict(minAltitude=5, maxAltitude=60), diet="kerbin_beluga, kerbin_seatortoise, kerbin_nautilus, large fish",
@@ -112,7 +112,7 @@ SPECIES = [
          active="Any", temper="Skittish", group="1, 2", rarity=0.6, territory=0.35, size=2.4, speed=1.5, flee=4, alert=25, fleeD=10, observe=30, science=22,
          extra=dict(minAltitude=3, maxAltitude=40), diet="kerbin_nautilus, shrimp, worms",
          desc="A segmented swimmer from the dawn of animal life that never died out: banded red-orange, with rippling side lobes, a three-bladed tail fan, eyes on stalks and two spiny raking claws curled in front of a round, ring-toothed mouth. It rows itself along in waves of its lobes. Laythe's rakeclaws are its far-flung descendants.",
-         model=dict(idleAnim="idle", moveAnim="move", fleeAnim="move", alertAnim="alert", moveAnimSpeed=1.5, fleeAnimSpeed=1.5), proc=("Serpent", "0.85,0.42,0.25,1", "0.35,0.12,0.08,1", 0)),
+         model=dict(idleAnim="rest", moveAnim="slither", fleeAnim="bolt", alertAnim="rear", moveAnimSpeed=1.5, fleeAnimSpeed=4.0), proc=("Serpent", "0.85,0.42,0.25,1", "0.35,0.12,0.08,1", 0)),
 ]
 
 FOSSILS = [

@@ -1,0 +1,114 @@
+// =====================================================================
+//  XENO_LIFEFORM template: every common key, with its default
+//
+//  Copy this into a .cfg file inside your own mod folder, rename the
+//  species, and delete the lines you don't need. Lines starting with //
+//  are comments. Write ONE key = value per line: KSP reads everything
+//  after the first "=" on a line as a single value.
+//
+//  Full reference: GameData/Xenobiology/ModdersGuide.md
+// =====================================================================
+
+XENO_LIFEFORM
+{
+    // ---- identity (required: name, body, clade)
+    name = myprefix_species            // unique id; use your own prefix
+    body = Kerbin                      // CelestialBody name (Kopernicus names work)
+    clade = kerbin_hexathera           // the branch it belongs to (see: xeno_tool.py tree)
+    displayName = Common Name
+    scientificName = Genus species
+    description = One or two sentences for the Field Guide.
+    silhouette = MyMod/Textures/Silhouettes/myprefix_species    // file: MyMod/PluginData/Silhouettes/myprefix_species.png
+    // portrait = MyMod/Textures/Portraits/myprefix_species     // file: MyMod/PluginData/Portraits/myprefix_species.png
+
+    // ---- where and when
+    habitat = Ground                   // Ground, Flyer, Air, Water, Underwater
+    // biomes = Grasslands, Highlands  // default: any biome
+    // activeTime = Any                // Any, Day, Night
+    // minAltitude = 10                // Air: metres above ground. Underwater: depth below surface
+    // maxAltitude = 80
+    // seafloor = false                // Underwater: lives on the bottom (minAltitude = height above it)
+    // amphibious = false              // Ground: also walks into the sea
+    // swims = false                   // Ground/Flyer: floats and paddles on deep water
+    // walkOnWater = false             // Ground: runs across the water surface
+    // sessile = false                 // never moves (corals, fungi)
+
+    // ---- behaviour
+    // temperament = Skittish          // Skittish, Passive, Curious, Territorial
+    // groupSize = 1, 1                // min, max
+    // groupSpread = 2.5               // metres between members (default 2.5 x size)
+    // size = 1                        // length in metres
+    // speed = 2                       // m/s
+    // fleeSpeed = 6
+    // alertDistance = 60              // metres from the nearest kerbal or vessel
+    // fleeDistance = 30
+    // circling = true                 // Air: lazy circles (false = long straight drifts)
+    // unique = false                  // true = never spawns randomly (lair residents)
+
+    // ---- spawning
+    // rarity = 1                      // weight against other species in the same spot
+    // territoryChance = 0.6           // chance a ~3 km territory holds this species at all
+
+    // ---- science and Field Guide
+    // scienceValue = 10
+    // observeRange = 40               // metres a kerbal must be within to observe it
+    // diet = grass, myprefix_otherspecies
+    // lifeStageOf = myprefix_adult    // marks this as a larva/juvenile of another species
+    // lifeStage = Larva
+
+    // ---- optional behaviour blocks (see the Modder's Guide for all keys)
+    // SLEEP
+    // {
+    //     sleepsAt = Night
+    //     napChance = 0.1
+    // }
+    // ATTACK
+    // {
+    //     range = 5
+    //     knockback = 8
+    //     cooldown = 6
+    // }
+    // FLIGHT                          // habitat = Flyer
+    // {
+    //     cruiseSpeed = 13
+    //     takeoffChance = 0.2
+    //     cruiseHeight = 45
+    // }
+    // SOUNDS
+    // {
+    //     idle = MyMod/Sounds/call    // .wav or .ogg, without the extension
+    //     alert = MyMod/Sounds/alarm
+    //     idleInterval = 25
+    //     volume = 1
+    //     range = 250
+    // }
+
+    // ---- look: a PROCEDURAL body, and optionally your own MODEL
+    PROCEDURAL
+    {
+        bodyPlan = Quadruped           // Quadruped, Hexapod, Serpent, Avian, Fish, Floater, Blob
+        color = 0.5,0.5,0.5,1          // r,g,b,a from 0 to 1
+        // accentColor = 0.3,0.3,0.3,1
+        // glowColor = 0,0,0,1         // emissive eyes or lanterns
+        // bodyLength = 1
+        // bodyWidth = 0.45
+        // legLength = 0.5
+        // headSize = 0.3
+        // tailLength = 0.5
+        // wingSpan = 2
+        // segments = 8
+        // eyes = 2
+    }
+
+    // MODEL                           // your own .mu; PROCEDURAL above stays as the fallback
+    // {
+    //     path = MyMod/Models/species // without the extension
+    //     scale = 1
+    //     idleAnim = idle
+    //     moveAnim = walk
+    //     fleeAnim = run
+    //     alertAnim = look
+    //     moveAnimSpeed = 1.2         // m/s at which the walk clip plays at 1x
+    //     fleeAnimSpeed = 3.5
+    // }
+}

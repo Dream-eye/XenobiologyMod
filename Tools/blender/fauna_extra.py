@@ -631,7 +631,7 @@ def blob_feats(L):
             y = random.uniform(-0.4, 0.22); x = random.choice((-1, 1)) * random.uniform(0.08, 0.26)
             loc, n = ray(bvh, U((x, y, 1)), (0, 0, -1))
             if loc is None: continue
-            bn = "front" if y > 0.15 else ("back" if y < -0.05 else "body")
+            bn = spine_bone(BLOB_SPINE, y)
             p.cone(loc - n * S * 0.005, (n + Vector((x * 2, -0.3, 0.4))).normalized(), S * random.uniform(0.05, 0.1), S * 0.012, bn, 5, bend=(0, -0.2, 0))
         parts.append(p.finish())
     if "foamglands" in FE:       # saponator: soap glands along the flanks
@@ -641,7 +641,7 @@ def blob_feats(L):
             for sx in (1, -1):
                 d = Vector((sx, 0, 0.35)).normalized()
                 loc, n = ray(bvh, U((0, y, 0.12)) + d * S, -d)
-                if loc: p.sphere(loc, S * random.uniform(0.012, 0.022), "front" if y > 0.15 else ("back" if y < -0.05 else "body"), sub=1)
+                if loc: p.sphere(loc, S * random.uniform(0.012, 0.022), spine_bone(BLOB_SPINE, y), sub=1)
         parts.append(p.finish())
     return parts
 

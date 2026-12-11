@@ -8,6 +8,7 @@ Source/obj/
 # generated at runtime
 GameData/Xenobiology/PluginData/ForestCache/
 GameData/Xenobiology/PluginData/*.cfg
+GameData/Xenobiology/PluginData/*.cache
 
 # release builds
 release/

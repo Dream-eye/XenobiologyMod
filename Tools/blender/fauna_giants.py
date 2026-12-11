@@ -688,6 +688,8 @@ def build_lev_pupa():
     parts += [pt.finish(), pg.finish()]
     return body, rig, parts, dict(nr=nr, nb=nb), mode
 
+GRUB_SPINE = (-0.07, 0.07, 0.42, -0.42, 4, 0.11, 0.12, 0.13)
+
 def build_lev_larva():
     sk = Skel(S); n = 11
     for k in range(n):
@@ -697,8 +699,7 @@ def build_lev_larva():
     sk.e("head", *["s%d" % k for k in range(n)])
     body = metaball_body(NAME, sk, voxel=S * 0.008, faces=SP.get("faces", 3500), floor=True, mb_scale=1.12, stiffness=2.4)
     tag_body(body, 0)
-    bones = [("body", (0, -0.1, 0.11), (0, 0.1, 0.11), None, False), ("front", (0, 0.1, 0.11), (0, 0.42, 0.12), "body", True),
-             ("head", (0, 0.42, 0.12), (0, 0.56, 0.12), "front", True), ("back", (0, -0.1, 0.11), (0, -0.42, 0.13), "body", False)]
+    bones = spine_bones(GRUB_SPINE) + [("head", (0, 0.42, 0.12), (0, 0.56, 0.12), "front3", True)]   # Phase 4.7: 10 bones (was 4)
     rig = make_rig(NAME, sk, bones); mode = skin(body, rig)
     bvh = bvh_of(body); parts = []
     ph = Part("headshell", 1)
@@ -711,7 +712,7 @@ def build_lev_larva():
     parts.append(pc.finish())
     pl = Part("prolegs", 0); pg = Part("glowspots", 6)
     for k in range(2, n - 1):
-        y = 0.42 - 0.84 * k / (n - 1); bn = "front" if y > 0.1 else ("back" if y < -0.1 else "body")
+        y = 0.42 - 0.84 * k / (n - 1); bn = spine_bone(GRUB_SPINE, y)
         for sx in (1, -1):
             pl.cone(U((sx * 0.07, y, 0.06)), (sx * 0.4, 0, -1), S * 0.06, S * 0.025, bn, 5)
             loc, nn = ray(bvh, U((sx * 0.5, y, 0.14)), (-sx, 0, 0))
@@ -756,17 +757,35 @@ def anim_skylev(A, info):
             return fn
         return ([("idle", breathe(0.04), 240, 4, False), ("move", breathe(0.06), 180, 4, False)],
                 dict(idleAnim="idle", moveAnim="move", fleeAnim="move", alertAnim="move", moveAnimSpeed=SP["speed"], fleeAnimSpeed=SP["fleeSpeed"]))
-    def writhe(amp, sp_, lift):
+    # larva (Phase 4.7): a 10-bone grub. A slow writhe at rest, an inching crawl (humps running tail to head),
+    # a faster thrashing crawl, and an alert that rears the front up and sways the head and comb.
+    segs = spine_segs(GRUB_SPINE)
+    tail_first = [(b, 1 - s_) for b, s_ in segs]           # inching waves start at the tail
+    def writhe(t):
+        P = {}; w = 2 * math.pi * t
+        spine_wave(A, P, segs, w, yaw=4, up=0.8, lam=1.2)
+        P["head"] = A.rot("head", yaw=6 * math.sin(w + 1.6), up=4 * math.sin(w * 2))
+        return P, (0, 0, 0)
+    def inch(yaw, hump, cyc):
         def fn(t):
-            P = {}; w = 2 * math.pi * t
-            P["body"] = A.rot("body", yaw=amp * 0.4 * math.sin(w), up=lift * math.sin(w * 2))
-            P["front"] = A.rot("front", yaw=amp * math.sin(w + 0.9), up=lift * math.sin(w * 2 + 1.2))
-            P["head"] = A.rot("head", yaw=amp * 0.6 * math.sin(w + 1.6), up=6 * math.sin(w * 3))
-            P["back"] = A.rot("back", yaw=-amp * math.sin(w - 0.9), up=lift * math.sin(w * 2 - 1.2))
+            P = {}; w = 2 * math.pi * t * cyc
+            for b, s_ in tail_first:
+                ph = w - 2 * math.pi * s_ * 0.9
+                P[b] = A.rot(b, up=hump * max(0.0, math.sin(ph)) - hump * 0.2, yaw=yaw * math.sin(w * 0.5 - 2 * math.pi * s_ * 0.5))
+            P["head"] = A.rot("head", up=3 * math.sin(w + 2.5), yaw=yaw * 0.8 * math.sin(w * 0.5 + 1))
             return P, (0, 0, 0)
         return fn
-    return ([("idle", writhe(8, 1, 3), 150, 3, False), ("move", writhe(14, 1, 8), 60, 2, False)],
-            dict(idleAnim="idle", moveAnim="move", fleeAnim="move", alertAnim="idle", moveAnimSpeed=SP["speed"], fleeAnimSpeed=SP["fleeSpeed"]))
+    def rear(t):
+        P = {}; w = 2 * math.pi * t
+        for b, s_ in segs:
+            if b.startswith("front"):
+                k = int(b[5:]); P[b] = A.rot(b, up=(7, 10, 10, 8)[k] + 1.5 * math.sin(w * 2 + k), yaw=2 * math.sin(w + k * 0.6))
+            elif b.startswith("back"): P[b] = A.rot(b, up=-1.0, yaw=1.5 * math.sin(w - s_ * 3))
+            else: P[b] = A.rot(b, up=-1.5)
+        P["head"] = A.rot("head", up=-8 + 3 * math.sin(w * 3), yaw=14 * math.sin(w))
+        return P, (0, 0, 0)
+    return ([("idle", writhe, 180, 4, False), ("inch", inch(3, 7, 1), 90, 3, False), ("thrash", inch(7, 9, 2), 90, 2, False), ("rear", rear, 150, 4, False)],
+            dict(idleAnim="idle", moveAnim="inch", fleeAnim="thrash", alertAnim="rear", moveAnimSpeed=SP["speed"], fleeAnimSpeed=SP["fleeSpeed"]))
 
 BUILD["skylev"] = (build_skylev, anim_skylev)
 

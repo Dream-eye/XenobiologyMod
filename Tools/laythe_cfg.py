@@ -7,14 +7,35 @@ ANIMS = {
     "fish":     dict(idleAnim="idle", moveAnim="swim", fleeAnim="swim", alertAnim="idle", leapAnim="swim"),
     "ceph":     dict(idleAnim="idle", moveAnim="swim", fleeAnim="jet", alertAnim="alert", attackAnim="attack"),
     "serpent":  dict(idleAnim="idle", moveAnim="move", fleeAnim="move", alertAnim="alert"),
-    "avian":    dict(idleAnim="glide", moveAnim="glide", fleeAnim="flap", alertAnim="flap"),
+    "avian":    dict(idleAnim="hover", moveAnim="cruise", fleeAnim="dart", alertAnim="jink"),   # clips added by Tools/xeno_flier_clips.py
     "quad":     dict(idleAnim="idle", moveAnim="walk", fleeAnim="run", alertAnim="alert"),
     "floater":  dict(idleAnim="idle", moveAnim="move", fleeAnim="move", alertAnim="idle"),
     "blob":     dict(idleAnim="idle", moveAnim="move", fleeAnim="move", alertAnim="idle"),
     "sessile":  dict(idleAnim="idle", moveAnim="idle", fleeAnim="idle", alertAnim="alert"),
 }
 
-OVERRIDE = {"thrumwing": dict(idleAnim="flap", moveAnim="flap")}   # insects never glide
+OVERRIDE = {}   # thrumwing used to flap in every state; xeno_flier_clips.py now gives insects a hover/cruise/dart/jink set
+# small fish: clips added by Tools/xeno_fish_clips.py (the "fish" arch above also covers leviathan and shasta)
+OVERRIDE['screwtail'] = {'idleAnim': 'hover', 'moveAnim': 'cruise', 'fleeAnim': 'dart', 'alertAnim': 'startle', 'leapAnim': 'dart', 'moveAnimSpeed': 3.0, 'fleeAnimSpeed': 15.0}
+OVERRIDE['voidmaw'] = {'idleAnim': 'hover', 'moveAnim': 'cruise', 'fleeAnim': 'dart', 'alertAnim': 'startle', 'leapAnim': 'dart', 'moveAnimSpeed': 1.2, 'fleeAnimSpeed': 4.0}
+OVERRIDE['nebcrest'] = {'idleAnim': 'hover', 'moveAnim': 'cruise', 'fleeAnim': 'dart', 'alertAnim': 'startle', 'leapAnim': 'dart', 'moveAnimSpeed': 1.5, 'fleeAnimSpeed': 6.0}
+# serpent rig: clips added by Tools/xeno_serpent_clips.py
+OVERRIDE['trifin'] = {'idleAnim': 'rest', 'moveAnim': 'slither', 'fleeAnim': 'bolt', 'alertAnim': 'rear', 'moveAnimSpeed': 3.0, 'fleeAnimSpeed': 5.7}
+OVERRIDE['screwlarva'] = {'idleAnim': 'rest', 'moveAnim': 'slither', 'fleeAnim': 'bolt', 'alertAnim': 'rear', 'moveAnimSpeed': 0.4, 'fleeAnimSpeed': 1.0}
+OVERRIDE['slimeeel'] = {'idleAnim': 'rest', 'moveAnim': 'slither', 'fleeAnim': 'bolt', 'alertAnim': 'rear', 'moveAnimSpeed': 2.0, 'fleeAnimSpeed': 2.498}
+OVERRIDE['rakeclaw'] = {'idleAnim': 'rest', 'moveAnim': 'slither', 'fleeAnim': 'bolt', 'alertAnim': 'rear', 'moveAnimSpeed': 2.0, 'fleeAnimSpeed': 5.0}
+# mammal rig: graze/vigil added by Tools/xeno_mammal_clips.py
+OVERRIDE['archelon'] = {'alertAnim': 'vigil', 'idleAnim': 'graze'}
+OVERRIDE['shorestega'] = {'alertAnim': 'vigil', 'idleAnim': 'graze'}
+OVERRIDE['tidestilt'] = {'alertAnim': 'vigil', 'idleAnim': 'graze'}
+OVERRIDE['wavesprinter'] = {'alertAnim': 'vigil'}
+# combat: fish set + bite added by Tools/xeno_combat_clips.py
+OVERRIDE['shasta'] = {'idleAnim': 'hover', 'moveAnim': 'cruise', 'fleeAnim': 'dart', 'alertAnim': 'startle', 'attackAnim': 'bite', 'leapAnim': 'dart', 'moveAnimSpeed': 4.0, 'fleeAnimSpeed': 11.0}
+# Phase 4.4: xeno_giant_clips.py layers slow, large motion on the factory gas-bag clips
+OVERRIDE['skyreef'] = {'idleAnim': 'hang', 'moveAnim': 'drift', 'fleeAnim': 'pulse', 'alertAnim': 'recoil'}
+# Phase 4.7: blob arch rebuilt with a 9-bone spine (fauna_build.py anim_blob)
+OVERRIDE['slughorn'] = {'idleAnim': 'idle', 'moveAnim': 'crawl', 'fleeAnim': 'hurry', 'alertAnim': 'withdraw', 'moveAnimSpeed': 0.6, 'fleeAnimSpeed': 1.2}
+OVERRIDE['saponator'] = {'idleAnim': 'idle', 'moveAnim': 'crawl', 'fleeAnim': 'hurry', 'alertAnim': 'withdraw', 'moveAnimSpeed': 0.4, 'fleeAnimSpeed': 1}
 
 # name: (variant, folder, arch, fields, blocks)   fields are written in order; blocks are raw text
 S = []
@@ -325,7 +346,7 @@ sp("laythe_peakglider", None, None, None, None, None)   # existing, moved to Oss
 sp("laythe_skyreef", "skyreef", "floater", ("Floater", "0.75,0.55,0.6,1", "0.95,0.75,0.45,1"), dict(
     clade="laythe_aeromedusae", displayName="SkyReef", scientificName="Aerocorallium pendulum",
     habitat="Air", biomes="The Sagen Sea, Degrasse Sea, Shallows, Crescent Bay, Crater Bay, Shores", temperament="Passive", groupSize="1",
-    rarity=0.08, territoryChance=0.12, size=80, speed=1.8, fleeSpeed=2.5, fleeDistance=30, alertDistance=100, minAltitude=320, maxAltitude=420, observeRange=700, scienceValue=65,
+    rarity=0.08, territoryChance=0.12, size=190, speed=1.8, fleeSpeed=2.5, fleeDistance=30, alertDistance=100, minAltitude=320, maxAltitude=420, observeRange=700, scienceValue=65,
     circling="false", turnRate=2, maxClimbRate=0.25, cruiseChangeTime="150, 400",
     diet="Sporothrix Laythensis, Blastomyces Laythensis, airborne microbes",
     description="From a distance it looks like a drifting island turned upside down. The body is a huge, lobed, veined sac of lifting gas more than a hundred metres long, breathing slowly as it rides the wind. A whole reef of feeding colonies - branching corals, fans and polyps - hangs from its underside, and curtains of sticky, beaded tendrils up to 250 metres long trail behind it, filtering microbes and fungal spores out of Laythe's air. It almost never changes height. Its veins and tendrils glimmer at night."),
